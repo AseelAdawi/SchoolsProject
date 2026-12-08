@@ -1,0 +1,96 @@
+@page "/schools"
+@attribute [Authorize(Roles = Roles.PlatformOwner)]
+@inject SchoolsDbContext Db
+@inject UserManager<AppUser> Users
+@inject NavigationManager Navigation
+
+<PageTitle>المدارس</PageTitle>
+<h1>المدارس</h1>
+
+<form class="card form" method="post" @formname="add-school" @onsubmit="AddAsync">
+    <AntiforgeryToken />
+    <h2>إضافة مدرسة</h2>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <div class="grid">
+        <label>اسم المدرسة <input name="Input.Name" value="@Input.Name" required maxlength="150" /></label>
+        <label>المدينة <input name="Input.City" value="@Input.City" maxlength="80" /></label>
+        <label>اسم مدير النظام في المدرسة <input name="Input.AdminName" value="@Input.AdminName" required maxlength="120" /></label>
+        <label>بريده الإلكتروني <input name="Input.AdminEmail" value="@Input.AdminEmail" type="email" required dir="ltr" /></label>
+        <label>كلمة مرور مؤقتة (8 أحرف على الأقل، فيها رقم) <input name="Input.AdminPassword" type="text" required minlength="8" dir="ltr" autocomplete="off" /></label>
+    </div>
+    <button type="submit" class="primary">إضافة</button>
+</form>
+
+<table class="list">
+    <thead><tr><th>المدرسة</th><th>المدينة</th><th>الطلاب</th><th>المعلمون</th><th>الحالة</th></tr></thead>
+    <tbody>
+        @foreach (var school in schools)
+        {
+            <tr>
+                <td>@school.Name</td><td>@school.City</td><td>@school.Students</td><td>@school.Teachers</td>
+                <td>@(school.IsActive ? "فعّالة" : "موقوفة")</td>
+            </tr>
+        }
+    </tbody>
+</table>
+@if (schools.Count == 0)
+{
+    <p class="muted">لا توجد مدارس بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input")] private NewSchool? PostedInput { get; set; }
+    private NewSchool Input => PostedInput ??= new();
+    private List<Row> schools = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync() =>
+        schools = await Db.Schools.OrderBy(s => s.Name)
+            .Select(s => new Row(s.Name, s.City, s.IsActive,
+                Db.Students.Count(x => x.SchoolId == s.Id), Db.Teachers.Count(x => x.SchoolId == s.Id)))
+            .ToListAsync();
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Input.Name) || string.IsNullOrWhiteSpace(Input.AdminName) || string.IsNullOrWhiteSpace(Input.AdminEmail))
+        {
+            error = "أكمل الحقول المطلوبة.";
+            return;
+        }
+        if (await Users.FindByEmailAsync(Input.AdminEmail) is not null)
+        {
+            error = "هذا البريد الإلكتروني مستخدم من قبل.";
+            return;
+        }
+        // The school and its first administrator are created together or not at all.
+        await using var transaction = await Db.Database.BeginTransactionAsync();
+        var school = new School { Name = Input.Name.Trim(), City = Input.City?.Trim() };
+        Db.Schools.Add(school);
+        await Db.SaveChangesAsync();
+        var admin = new AppUser { UserName = Input.AdminEmail, Email = Input.AdminEmail, FullName = Input.AdminName.Trim(), SchoolId = school.Id };
+        var created = await Users.CreateAsync(admin, Input.AdminPassword ?? "");
+        if (!created.Succeeded)
+        {
+            await transaction.RollbackAsync();
+            error = "تعذر إنشاء حساب المدير: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
+            return;
+        }
+        await Users.AddToRoleAsync(admin, Roles.SchoolAdmin);
+        await transaction.CommitAsync();
+        Navigation.NavigateTo("/schools");
+    }
+
+    private sealed record Row(string Name, string? City, bool IsActive, int Students, int Teachers);
+
+    private sealed class NewSchool
+    {
+        public string? Name { get; set; }
+        public string? City { get; set; }
+        public string? AdminName { get; set; }
+        public string? AdminEmail { get; set; }
+        public string? AdminPassword { get; set; }
+    }
+}

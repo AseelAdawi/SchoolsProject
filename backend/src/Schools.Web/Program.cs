@@ -1,0 +1,90 @@
+using System.Text;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using Schools.Domain;
+using Schools.Infrastructure;
+using Schools.Web;
+using Schools.Web.Components;
+
+var builder = WebApplication.CreateBuilder(args);
+
+var connection = builder.Configuration.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
+var jwtKey = builder.Configuration["Jwt:Key"];
+if (string.IsNullOrEmpty(jwtKey) || jwtKey.Length < 32)
+    throw new InvalidOperationException("Jwt:Key must be configured with at least 32 characters.");
+
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ICurrentTenant, HttpTenant>();
+builder.Services.AddDbContext<SchoolsDbContext>(o => o.UseNpgsql(connection));
+
+builder.Services.AddIdentity<AppUser, IdentityRole<Guid>>(o =>
+    {
+        o.User.RequireUniqueEmail = true;
+        o.Password.RequiredLength = 8;
+        o.Password.RequireNonAlphanumeric = false;
+        o.Password.RequireUppercase = false;
+        o.Lockout.MaxFailedAccessAttempts = 8;
+    })
+    .AddEntityFrameworkStores<SchoolsDbContext>()
+    .AddClaimsPrincipalFactory<SchoolClaimsFactory>()
+    .AddDefaultTokenProviders();
+
+builder.Services.ConfigureApplicationCookie(o =>
+{
+    o.LoginPath = "/login";
+    // A signed-in user who opens a page that is not theirs goes back to their home page.
+    o.AccessDeniedPath = "/";
+    o.ExpireTimeSpan = TimeSpan.FromHours(12);
+    o.SlidingExpiration = true;
+});
+
+// The mobile apps sign in through /api and send a bearer token; the dashboard uses the cookie.
+builder.Services.AddAuthentication().AddJwtBearer(o =>
+{
+    o.TokenValidationParameters = new TokenValidationParameters
+    {
+        ValidateIssuer = true,
+        ValidIssuer = ApiTokens.Issuer,
+        ValidateAudience = true,
+        ValidAudience = ApiTokens.Audience,
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+        ClockSkew = TimeSpan.FromMinutes(1),
+    };
+});
+builder.Services.AddAuthorization();
+builder.Services.AddSingleton(new ApiTokens(jwtKey));
+
+builder.Services.AddCascadingAuthenticationState();
+builder.Services.AddRazorComponents();
+
+var app = builder.Build();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseExceptionHandler("/Error", createScopeForErrors: true);
+    app.UseHsts();
+}
+// Error pages are for the dashboard; the apps get the bare status code from /api.
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"),
+    dashboard => dashboard.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
+app.MapStaticAssets();
+app.MapRazorComponents<App>();
+app.MapApi();
+
+// The schema is updated on start only on a developer's machine and in tests;
+// production is migrated deliberately with `--migrate`.
+if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing") || args.Contains("--migrate"))
+    await Startup.MigrateAndSeedAsync(app.Services, app.Configuration);
+if (args.Contains("--migrate")) return;
+
+app.Run();
+
+public partial class Program;

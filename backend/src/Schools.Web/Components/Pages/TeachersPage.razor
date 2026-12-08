@@ -1,0 +1,76 @@
+@page "/teachers"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>المعلمون</PageTitle>
+<h1>المعلمون</h1>
+
+<form class="card form" method="post" @formname="add-teacher" @onsubmit="AddAsync">
+    <AntiforgeryToken />
+    <h2>إضافة معلم</h2>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <div class="grid">
+        <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" /></label>
+        <label>الهاتف <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
+        <label>التخصص <input name="Input.Specialty" value="@Input.Specialty" maxlength="80" /></label>
+        <label>الراتب الأساسي الشهري <input name="Input.BaseSalary" value="@Input.BaseSalary" type="number" min="0" step="0.01" dir="ltr" /></label>
+    </div>
+    <button type="submit" class="primary">إضافة</button>
+</form>
+
+<table class="list">
+    <thead><tr><th>الاسم</th><th>التخصص</th><th>الهاتف</th><th>الراتب الأساسي</th></tr></thead>
+    <tbody>
+        @foreach (var teacher in teachers)
+        {
+            <tr><td>@teacher.FullName</td><td>@teacher.Specialty</td><td dir="ltr">@teacher.Phone</td><td>@teacher.BaseSalary.ToString("0.##")</td></tr>
+        }
+    </tbody>
+</table>
+@if (teachers.Count == 0)
+{
+    <p class="muted">لا يوجد معلمون بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input")] private NewTeacher? PostedInput { get; set; }
+    private NewTeacher Input => PostedInput ??= new();
+    private List<Teacher> teachers = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync() =>
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).ToListAsync();
+
+    private async Task AddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Input.FullName))
+        {
+            error = "اكتب اسم المعلم.";
+            return;
+        }
+        if (Input.BaseSalary < 0)
+        {
+            error = "الراتب لا يكون سالباً.";
+            return;
+        }
+        Db.Teachers.Add(new Teacher
+        {
+            FullName = Input.FullName.Trim(), Phone = Input.Phone?.Trim(), Specialty = Input.Specialty?.Trim(),
+            BaseSalary = Input.BaseSalary ?? 0,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/teachers");
+    }
+
+    private sealed class NewTeacher
+    {
+        public string? FullName { get; set; }
+        public string? Phone { get; set; }
+        public string? Specialty { get; set; }
+        public decimal? BaseSalary { get; set; }
+    }
+}

@@ -1,0 +1,97 @@
+@page "/students"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الطلاب</PageTitle>
+<h1>الطلاب</h1>
+
+@if (rooms.Count == 0)
+{
+    <p class="card muted">أضف الصفوف والشعب أولاً من صفحة <a href="classes">الصفوف</a>، ثم سجّل الطلاب فيها.</p>
+}
+else
+{
+    <form class="card form" method="post" @formname="add-student" @onsubmit="AddAsync">
+        <AntiforgeryToken />
+        <h2>تسجيل طالب</h2>
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <div class="grid">
+            <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" /></label>
+            <label>رقم الطالب <input name="Input.StudentNumber" value="@Input.StudentNumber" maxlength="30" dir="ltr" /></label>
+            <label>تاريخ الميلاد <input name="Input.BornOn" value="@Input.BornOn?.ToString("yyyy-MM-dd")" type="date" /></label>
+            <label>الشعبة
+                <select name="Input.ClassRoomId" required>
+                    @foreach (var room in rooms)
+                    {
+                        <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <button type="submit" class="primary">تسجيل</button>
+    </form>
+}
+
+<table class="list">
+    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>الصف</th></tr></thead>
+    <tbody>
+        @foreach (var student in students)
+        {
+            <tr><td>@student.Name</td><td dir="ltr">@student.Number</td><td>@student.Class</td></tr>
+        }
+    </tbody>
+</table>
+@if (students.Count == 0)
+{
+    <p class="muted">لا يوجد طلاب بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input")] private NewStudent? PostedInput { get; set; }
+    private NewStudent Input => PostedInput ??= new();
+    private List<Room> rooms = [];
+    private List<Row> students = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent)
+            .OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
+            .Select(c => new Room(c.Id, c.GradeLevel!.Name + " - " + c.Name)).ToListAsync();
+        students = await Db.Students.Where(s => s.IsActive).OrderBy(s => s.FullName)
+            .Select(s => new Row(s.FullName, s.StudentNumber,
+                s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent)
+                    .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault()))
+            .ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        // The class comes from the browser: accept it only if it is one of this school's.
+        if (string.IsNullOrWhiteSpace(Input.FullName) || rooms.All(r => r.Id != Input.ClassRoomId))
+        {
+            error = "اكتب اسم الطالب واختر الشعبة.";
+            return;
+        }
+        var student = new Student { FullName = Input.FullName.Trim(), StudentNumber = Input.StudentNumber?.Trim(), BornOn = Input.BornOn };
+        student.Enrollments.Add(new Enrollment { ClassRoomId = Input.ClassRoomId });
+        Db.Students.Add(student);
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/students");
+    }
+
+    private sealed record Room(Guid Id, string Label);
+    private sealed record Row(string Name, string? Number, string? Class);
+
+    private sealed class NewStudent
+    {
+        public string? FullName { get; set; }
+        public string? StudentNumber { get; set; }
+        public DateOnly? BornOn { get; set; }
+        public Guid ClassRoomId { get; set; }
+    }
+}

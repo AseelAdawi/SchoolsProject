@@ -1,0 +1,141 @@
+@page "/classes"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الصفوف</PageTitle>
+<h1>الصفوف</h1>
+
+@if (error is not null)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+@if (year is null)
+{
+    <form class="card form" method="post" @formname="add-year" @onsubmit="AddYearAsync">
+        <AntiforgeryToken />
+        <h2>ابدأ بالسنة الدراسية</h2>
+        <p class="muted">الصفوف تتبع سنة دراسية. أضف السنة الحالية أولاً.</p>
+        <div class="grid">
+            <label>اسم السنة <input name="Year.Name" value="@Year.Name" required maxlength="30" placeholder="2026/2027" /></label>
+            <label>تبدأ في <input name="Year.StartsOn" value="@Year.StartsOn?.ToString("yyyy-MM-dd")" type="date" required /></label>
+            <label>تنتهي في <input name="Year.EndsOn" value="@Year.EndsOn?.ToString("yyyy-MM-dd")" type="date" required /></label>
+        </div>
+        <button type="submit" class="primary">إضافة السنة</button>
+    </form>
+}
+else
+{
+    <p class="muted">السنة الدراسية الحالية: <strong>@year.Name</strong></p>
+
+    <div class="columns">
+        <form class="card form" method="post" @formname="add-grade" @onsubmit="AddGradeAsync">
+            <AntiforgeryToken />
+            <h2>إضافة مرحلة (صف دراسي)</h2>
+            <label>الاسم <input name="Grade.Name" value="@Grade.Name" required maxlength="60" placeholder="الصف الأول" /></label>
+            <button type="submit" class="primary">إضافة</button>
+        </form>
+
+        @if (grades.Count > 0)
+        {
+            <form class="card form" method="post" @formname="add-class" @onsubmit="AddClassAsync">
+                <AntiforgeryToken />
+                <h2>إضافة شعبة</h2>
+                <label>المرحلة
+                    <select name="Class.GradeLevelId" required>
+                        @foreach (var grade in grades)
+                        {
+                            <option value="@grade.Id" selected="@(grade.Id == Class.GradeLevelId)">@grade.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>اسم الشعبة <input name="Class.Name" value="@Class.Name" required maxlength="60" placeholder="أ" /></label>
+                <button type="submit" class="primary">إضافة</button>
+            </form>
+        }
+    </div>
+
+    <table class="list">
+        <thead><tr><th>المرحلة</th><th>الشعبة</th><th>عدد الطلاب</th></tr></thead>
+        <tbody>
+            @foreach (var grade in grades)
+            {
+                var classes = rooms.Where(r => r.GradeLevelId == grade.Id).ToList();
+                if (classes.Count == 0)
+                {
+                    <tr><td>@grade.Name</td><td class="muted">لا شعب بعد</td><td></td></tr>
+                }
+                foreach (var room in classes)
+                {
+                    <tr><td>@grade.Name</td><td>@room.Name</td><td>@room.Students</td></tr>
+                }
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Year", FormName = "add-year")] private NewYear? PostedYear { get; set; }
+    private NewYear Year => PostedYear ??= new();
+    [SupplyParameterFromForm(Name = "Grade", FormName = "add-grade")] private NewGrade? PostedGrade { get; set; }
+    private NewGrade Grade => PostedGrade ??= new();
+    [SupplyParameterFromForm(Name = "Class", FormName = "add-class")] private NewClass? PostedClass { get; set; }
+    private NewClass Class => PostedClass ??= new();
+    private AcademicYear? year;
+    private List<GradeLevel> grades = [];
+    private List<Room> rooms = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        year = await Db.AcademicYears.SingleOrDefaultAsync(y => y.IsCurrent);
+        if (year is null) return;
+        grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name).ToListAsync();
+        rooms = await Db.ClassRooms.Where(c => c.AcademicYearId == year.Id).OrderBy(c => c.Name)
+            .Select(c => new Room(c.GradeLevelId, c.Name, c.Enrollments.Count)).ToListAsync();
+    }
+
+    private async Task AddYearAsync()
+    {
+        if (year is not null) { Navigation.NavigateTo("/classes"); return; }
+        if (string.IsNullOrWhiteSpace(Year.Name) || Year.StartsOn is null || Year.EndsOn is null || Year.EndsOn <= Year.StartsOn)
+        {
+            error = "اكتب اسم السنة وتاريخ بداية قبل تاريخ النهاية.";
+            return;
+        }
+        Db.AcademicYears.Add(new AcademicYear { Name = Year.Name.Trim(), StartsOn = Year.StartsOn.Value, EndsOn = Year.EndsOn.Value, IsCurrent = true });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/classes");
+    }
+
+    private async Task AddGradeAsync()
+    {
+        var name = Grade.Name?.Trim();
+        if (string.IsNullOrEmpty(name)) { error = "اكتب اسم المرحلة."; return; }
+        if (grades.Any(g => g.Name == name)) { error = "هذه المرحلة موجودة."; return; }
+        Db.GradeLevels.Add(new GradeLevel { Name = name, Order = grades.Count + 1 });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/classes");
+    }
+
+    private async Task AddClassAsync()
+    {
+        var name = Class.Name?.Trim();
+        // The grade comes from the browser: accept it only if it is one of this school's.
+        if (year is null || string.IsNullOrEmpty(name) || grades.All(g => g.Id != Class.GradeLevelId))
+        {
+            error = "اختر المرحلة واكتب اسم الشعبة.";
+            return;
+        }
+        if (rooms.Any(r => r.GradeLevelId == Class.GradeLevelId && r.Name == name)) { error = "هذه الشعبة موجودة."; return; }
+        Db.ClassRooms.Add(new ClassRoom { AcademicYearId = year.Id, GradeLevelId = Class.GradeLevelId, Name = name });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/classes");
+    }
+
+    private sealed record Room(Guid GradeLevelId, string Name, int Students);
+    private sealed class NewYear { public string? Name { get; set; } public DateOnly? StartsOn { get; set; } public DateOnly? EndsOn { get; set; } }
+    private sealed class NewGrade { public string? Name { get; set; } }
+    private sealed class NewClass { public Guid GradeLevelId { get; set; } public string? Name { get; set; } }
+}

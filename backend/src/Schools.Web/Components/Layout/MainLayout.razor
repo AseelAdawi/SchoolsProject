@@ -1,0 +1,38 @@
+@inherits LayoutComponentBase
+@inject IConfiguration Configuration
+
+<AuthorizeView>
+    <Authorized>
+        <div class="shell">
+            <aside class="side">
+                <div class="brand">@Brand</div>
+                <nav>
+                    <NavLink href="" Match="NavLinkMatch.All">الرئيسية</NavLink>
+                    @if (context.User.IsInRole(Roles.PlatformOwner))
+                    {
+                        <NavLink href="schools">المدارس</NavLink>
+                    }
+                    @if (context.User.IsInRole(Roles.SchoolAdmin))
+                    {
+                        <NavLink href="classes">الصفوف</NavLink>
+                        <NavLink href="teachers">المعلمون</NavLink>
+                        <NavLink href="students">الطلاب</NavLink>
+                    }
+                </nav>
+                <form class="who" method="post" action="logout">
+                    <AntiforgeryToken />
+                    <span>@context.User.FindFirstValue(AppClaims.FullName)</span>
+                    <button type="submit" class="link">تسجيل الخروج</button>
+                </form>
+            </aside>
+            <main class="content">@Body</main>
+        </div>
+    </Authorized>
+    <NotAuthorized>
+        <main class="plain">@Body</main>
+    </NotAuthorized>
+</AuthorizeView>
+
+@code {
+    private string Brand => Configuration["Brand:Name"] ?? "إدارة المدارس";
+}

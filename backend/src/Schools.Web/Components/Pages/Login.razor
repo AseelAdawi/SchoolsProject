@@ -1,0 +1,51 @@
+@page "/login"
+@inject SignInManager<AppUser> SignIn
+@inject UserManager<AppUser> Users
+@inject NavigationManager Navigation
+@inject IConfiguration Configuration
+
+<PageTitle>تسجيل الدخول</PageTitle>
+
+<form class="card login" method="post" @formname="login" @onsubmit="SignInAsync">
+    <AntiforgeryToken />
+    <h1>@(Configuration["Brand:Name"] ?? "إدارة المدارس")</h1>
+    <p class="muted">سجّل الدخول إلى لوحة الإدارة</p>
+    @if (failed)
+    {
+        <p class="error" role="alert">البريد الإلكتروني أو كلمة المرور غير صحيحة.</p>
+    }
+    <label>البريد الإلكتروني
+        <input name="Input.Email" type="email" value="@Input.Email" required autofocus dir="ltr" autocomplete="username" />
+    </label>
+    <label>كلمة المرور
+        <input name="Input.Password" type="password" required dir="ltr" autocomplete="current-password" />
+    </label>
+    <button type="submit" class="primary">دخول</button>
+</form>
+
+@code {
+    [SupplyParameterFromForm(Name = "Input")] private Credentials? PostedInput { get; set; }
+    private Credentials Input => PostedInput ??= new();
+    private bool failed;
+
+    private async Task SignInAsync()
+    {
+        var user = await Users.FindByEmailAsync(Input.Email ?? "");
+        if (user is { IsActive: true })
+        {
+            var result = await SignIn.PasswordSignInAsync(user, Input.Password ?? "", isPersistent: true, lockoutOnFailure: true);
+            if (result.Succeeded)
+            {
+                Navigation.NavigateTo("/");
+                return;
+            }
+        }
+        failed = true;
+    }
+
+    private sealed class Credentials
+    {
+        public string? Email { get; set; }
+        public string? Password { get; set; }
+    }
+}

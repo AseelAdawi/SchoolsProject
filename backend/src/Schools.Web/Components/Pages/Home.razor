@@ -1,0 +1,37 @@
+@page "/"
+@attribute [Authorize]
+@inject SchoolsDbContext Db
+
+<PageTitle>الرئيسية</PageTitle>
+
+<h1>@title</h1>
+<div class="tiles">
+    @foreach (var (label, value) in tiles)
+    {
+        <div class="tile"><span>@label</span><strong>@value</strong></div>
+    }
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    private string title = "";
+    private readonly List<(string Label, int Value)> tiles = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await Auth).User;
+        if (user.IsInRole(Roles.PlatformOwner))
+        {
+            title = "المنصة";
+            tiles.Add(("المدارس", await Db.Schools.CountAsync()));
+            tiles.Add(("الطلاب في كل المدارس", await Db.Students.CountAsync()));
+            tiles.Add(("المعلمون في كل المدارس", await Db.Teachers.CountAsync()));
+            return;
+        }
+        var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+        title = await Db.Schools.Where(s => s.Id == schoolId).Select(s => s.Name).SingleAsync();
+        tiles.Add(("الطلاب", await Db.Students.CountAsync(s => s.IsActive)));
+        tiles.Add(("المعلمون", await Db.Teachers.CountAsync(t => t.IsActive)));
+        tiles.Add(("الصفوف", await Db.ClassRooms.CountAsync(c => c.AcademicYear!.IsCurrent)));
+    }
+}
