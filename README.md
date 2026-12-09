@@ -1,4 +1,4 @@
-# Schools
+# Ghiras (غِراس)
 
 A platform for running schools: classes, teachers and their salaries, students,
 homework, exams and marks, supplies and reports, with a web dashboard for the
@@ -12,7 +12,7 @@ schools; each school sees only its own data.
   - `src/Schools.Infrastructure` - PostgreSQL through EF Core, migrations, per-school isolation
   - `src/Schools.Web` - the dashboard (Blazor, Arabic, right-to-left) and the `/api` used by the apps
   - `tests/Schools.Tests` - tests that run the real application against a test database
-- `mobile/` - the Flutter apps (not started yet)
+- `mobile/` - the Flutter app for teachers, the administration and parents (see its README)
 
 ## Running it locally
 
@@ -27,6 +27,14 @@ match your own.
 Open http://localhost:5072 and sign in as the platform owner from the
 development settings. The owner adds schools; each school gets an administrator
 who adds its classes, teachers and students.
+
+The school administrator's dashboard has: classes, subjects (and which teacher
+teaches which subject to which class), teachers, students, the weekly
+timetable, daily and weekly tasks, announcements, events, complaints about
+students, the school radio, meetings with teachers, salaries, supplies and
+reports; it also gives teachers and parents their app accounts. Exams, marks
+and weekly evaluations are entered by teachers in the app. Attendance is in
+the data model but has no screens yet.
 
     cd backend
     dotnet test

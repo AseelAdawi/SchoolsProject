@@ -124,9 +124,12 @@ public class StudentGuardian : SchoolEntity
     public string? Relation { get; set; }               // father, mother, ...
 }
 
+public enum AssignmentKind { Daily = 0, Weekly = 1 }
+
 /// <summary>Homework or another task given to a class in a subject.</summary>
 public class Assignment : SchoolEntity
 {
+    public AssignmentKind Kind { get; set; }
     public Guid ClassSubjectId { get; set; }
     public ClassSubject? ClassSubject { get; set; }
     public required string Title { get; set; }
@@ -224,4 +227,83 @@ public class SupplyMovement : SchoolEntity
     public DateOnly Day { get; set; }
     public decimal? UnitCost { get; set; }
     public string? Note { get; set; }
+}
+
+/// <summary>One lesson in a class's weekly timetable: which subject is taught in which period of which day.</summary>
+public class TimetableSlot : SchoolEntity
+{
+    public Guid ClassRoomId { get; set; }
+    public ClassRoom? ClassRoom { get; set; }
+    public Guid ClassSubjectId { get; set; }
+    public ClassSubject? ClassSubject { get; set; }
+    public DayOfWeek Day { get; set; }
+    public int Period { get; set; }                     // 1 = first lesson of the day
+}
+
+public enum Audience { Everyone = 0, Guardians = 1, Students = 2, Teachers = 3 }
+
+/// <summary>A notice from the school to parents, students or teachers.</summary>
+public class Announcement : SchoolEntity
+{
+    public required string Title { get; set; }
+    public required string Body { get; set; }
+    public Audience Audience { get; set; }
+    public Guid? ClassRoomId { get; set; }              // null = the whole school
+    public ClassRoom? ClassRoom { get; set; }
+    public DateOnly PublishedOn { get; set; }
+}
+
+/// <summary>A complaint about a student's behaviour, and how it was dealt with.</summary>
+public class StudentComplaint : SchoolEntity
+{
+    public Guid StudentId { get; set; }
+    public Student? Student { get; set; }
+    public DateOnly Day { get; set; }
+    public required string Title { get; set; }
+    public string? Details { get; set; }
+    public string? ReportedBy { get; set; }
+    public DateOnly? ResolvedOn { get; set; }           // null = still open
+    public string? Resolution { get; set; }
+}
+
+public enum EventKind { Activity = 0, Meeting = 1, Holiday = 2 }
+
+/// <summary>Something happening at the school: a trip, a parents' meeting, a holiday.</summary>
+public class SchoolEvent : SchoolEntity
+{
+    public EventKind Kind { get; set; }
+    public required string Title { get; set; }
+    public string? Details { get; set; }
+    public string? Location { get; set; }
+    public DateOnly StartsOn { get; set; }
+    public DateOnly? EndsOn { get; set; }
+    public Guid? ClassRoomId { get; set; }              // null = the whole school
+    public ClassRoom? ClassRoom { get; set; }
+}
+
+/// <summary>What the morning school radio talks about on a day, or through a whole week.</summary>
+public class RadioTopic : SchoolEntity
+{
+    public DateOnly Day { get; set; }                   // the day, or the first day of the week
+    public bool WholeWeek { get; set; }
+    public required string Title { get; set; }
+    public string? Details { get; set; }
+    public Guid? ClassRoomId { get; set; }              // the class presenting it
+    public ClassRoom? ClassRoom { get; set; }
+    public Guid? TeacherId { get; set; }                // the teacher supervising it
+    public Teacher? Teacher { get; set; }
+}
+
+/// <summary>A meeting between the school's administration and a teacher, or all teachers.</summary>
+public class StaffMeeting : SchoolEntity
+{
+    public Guid? TeacherId { get; set; }                // null = all teachers
+    public Teacher? Teacher { get; set; }
+    public DateOnly Day { get; set; }
+    public TimeOnly? At { get; set; }
+    public required string Topic { get; set; }
+    public string? Notes { get; set; }
+    /// <summary>True when the teacher asked for it; the administration then confirms it.</summary>
+    public bool RequestedByTeacher { get; set; }
+    public bool Confirmed { get; set; } = true;
 }

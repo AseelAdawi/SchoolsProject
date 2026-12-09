@@ -1,0 +1,133 @@
+@page "/meetings"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الاجتماعات</PageTitle>
+<h1>اجتماعات الإدارة والمعلمين</h1>
+
+<form class="card form" method="post" @formname="add-meeting" @onsubmit="AddAsync">
+    <AntiforgeryToken />
+    <h2>اجتماع جديد</h2>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <div class="grid">
+        <label>مع
+            <select name="Input.TeacherId">
+                <option value="">كل المعلمين</option>
+                @foreach (var teacher in teachers)
+                {
+                    <option value="@teacher.Id" selected="@(teacher.Id == Input.TeacherId)">@teacher.Label</option>
+                }
+            </select>
+        </label>
+        <label>اليوم <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
+        <label>الساعة <input name="Input.At" value="@Input.At?.ToString("HH:mm")" type="time" dir="ltr" /></label>
+        <label>الموضوع <input name="Input.Topic" value="@Input.Topic" required maxlength="150" /></label>
+    </div>
+    <label>ملاحظات <textarea name="Input.Notes" rows="2" maxlength="2000">@Input.Notes</textarea></label>
+    <button type="submit" class="primary">إضافة</button>
+</form>
+
+<form method="post" @formname="rows" @onsubmit="RowAsync">
+    <AntiforgeryToken />
+    <table class="list">
+        <thead><tr><th>الموعد</th><th>مع</th><th>الموضوع</th><th>الحالة</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr class="@(row.Day < Ui.Today ? "past" : null)">
+                    <td>@row.Day.DayOfWeek.Name() @row.Day.Show() <span dir="ltr">@row.At?.ToString("HH:mm")</span></td>
+                    <td>@(row.Teacher ?? "كل المعلمين")</td>
+                    <td><strong>@row.Topic</strong>@if (!string.IsNullOrEmpty(row.Notes)) { <div class="muted note">@row.Notes</div> }</td>
+                    <td>
+                        @if (!row.Confirmed)
+                        {
+                            <span class="badge warn">طلب من المعلم</span>
+                        }
+                        else if (row.Day < Ui.Today)
+                        {
+                            <span class="badge">انتهى</span>
+                        }
+                        else
+                        {
+                            <span class="badge ok">مؤكد</span>
+                        }
+                    </td>
+                    <td class="actions">
+                        @if (!row.Confirmed)
+                        {
+                            <button class="small" name="ConfirmId" value="@row.Id">تأكيد</button>
+                        }
+                        <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الاجتماع؟')">حذف</button>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</form>
+@if (rows.Count == 0)
+{
+    <p class="muted">لا توجد اجتماعات بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-meeting")] private NewMeeting? PostedInput { get; set; }
+    private NewMeeting Input => PostedInput ??= new() { Day = Ui.Today };
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? ConfirmId { get; set; }
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+
+    private List<Option> teachers = [];
+    private List<Row> rows = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).Select(t => new Option(t.Id, t.FullName)).ToListAsync();
+        rows = await Db.StaffMeetings.OrderByDescending(m => m.Day).ThenBy(m => m.At).Take(120)
+            .Select(m => new Row(m.Id, m.Day, m.At, m.Topic, m.Notes, m.Teacher == null ? null : m.Teacher.FullName, m.Confirmed))
+            .ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        // The teacher comes from the browser: accept them only if they are this school's.
+        if (string.IsNullOrWhiteSpace(Input.Topic) || Input.Day is null || (Input.TeacherId is { } teacher && teachers.All(t => t.Id != teacher)))
+        {
+            error = "اكتب موضوع الاجتماع واختر اليوم.";
+            return;
+        }
+        Db.StaffMeetings.Add(new StaffMeeting
+        {
+            TeacherId = Input.TeacherId, Day = Input.Day.Value, At = Input.At, Topic = Input.Topic.Trim(),
+            Notes = string.IsNullOrWhiteSpace(Input.Notes) ? null : Input.Notes.Trim(),
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/meetings");
+    }
+
+    private async Task RowAsync()
+    {
+        var meeting = await Db.StaffMeetings.SingleOrDefaultAsync(m => m.Id == (ConfirmId ?? DeleteId));
+        if (meeting is not null)
+        {
+            if (ConfirmId is not null) meeting.Confirmed = true;
+            else Db.StaffMeetings.Remove(meeting);
+            await Db.SaveChangesAsync();
+        }
+        Navigation.NavigateTo("/meetings");
+    }
+
+    private sealed record Row(Guid Id, DateOnly Day, TimeOnly? At, string Topic, string? Notes, string? Teacher, bool Confirmed);
+
+    private sealed class NewMeeting
+    {
+        public Guid? TeacherId { get; set; }
+        public DateOnly? Day { get; set; }
+        public TimeOnly? At { get; set; }
+        public string? Topic { get; set; }
+        public string? Notes { get; set; }
+    }
+}

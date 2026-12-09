@@ -1,0 +1,132 @@
+@page "/reports"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+
+<PageTitle>التقارير</PageTitle>
+<header class="titled">
+    <h1>التقارير</h1>
+    <button type="button" class="primary noprint" onclick="window.print()">طباعة</button>
+</header>
+<p class="muted">حالة المدرسة بتاريخ @Ui.Today.Show()</p>
+
+<h2>الصفوف</h2>
+<table class="list">
+    <thead><tr><th>الشعبة</th><th>الطلاب</th><th>المواد</th><th>الحصص في الأسبوع</th><th>المهام</th><th>الامتحانات</th><th>شكاوى مفتوحة</th></tr></thead>
+    <tbody>
+        @foreach (var room in classes)
+        {
+            <tr><td>@room.Label</td><td>@room.Students</td><td>@room.Subjects</td><td>@room.Periods</td><td>@room.Assignments</td><td>@room.Exams</td><td>@room.OpenComplaints</td></tr>
+        }
+    </tbody>
+    @if (classes.Count > 1)
+    {
+        <tfoot>
+            <tr><th>المجموع</th><th>@classes.Sum(c => c.Students)</th><th></th><th>@classes.Sum(c => c.Periods)</th><th>@classes.Sum(c => c.Assignments)</th><th>@classes.Sum(c => c.Exams)</th><th>@classes.Sum(c => c.OpenComplaints)</th></tr>
+        </tfoot>
+    }
+</table>
+@if (classes.Count == 0)
+{
+    <p class="muted">لا توجد صفوف في السنة الدراسية الحالية.</p>
+}
+
+<h2 class="spaced">المعلمون</h2>
+<table class="list">
+    <thead><tr><th>المعلم</th><th>التخصص</th><th>مواد يدرّسها</th><th>حصصه في الأسبوع</th></tr></thead>
+    <tbody>
+        @foreach (var teacher in teachers)
+        {
+            <tr><td>@teacher.Name</td><td>@teacher.Specialty</td><td>@teacher.Subjects</td><td>@teacher.Periods</td></tr>
+        }
+    </tbody>
+</table>
+@if (teachers.Count == 0)
+{
+    <p class="muted">لا يوجد معلمون بعد.</p>
+}
+
+<h2 class="spaced">رواتب شهر @($"{Ui.Today.Year:0000}-{Ui.Today.Month:00}")</h2>
+@if (salaryCount == 0)
+{
+    <p class="muted">لم تُجهَّز رواتب هذا الشهر بعد. جهّزها من صفحة <a href="salaries">الرواتب</a>.</p>
+}
+else
+{
+    <div class="tiles">
+        <div class="tile"><span>عدد الرواتب</span><strong>@salaryCount</strong></div>
+        <div class="tile"><span>إجمالي الصافي</span><strong>@salaryTotal.Money()</strong></div>
+        <div class="tile"><span>المدفوع</span><strong>@salaryPaid.Money()</strong></div>
+        <div class="tile"><span>المتبقي</span><strong>@((salaryTotal - salaryPaid).Money())</strong></div>
+    </div>
+}
+
+<h2 class="spaced">مستلزمات تحتاج شراء</h2>
+@if (lowStock.Count == 0)
+{
+    <p class="muted">لا يوجد صنف وصل حد التنبيه.</p>
+}
+else
+{
+    <table class="list">
+        <thead><tr><th>الصنف</th><th>الموجود</th><th>حد التنبيه</th></tr></thead>
+        <tbody>
+            @foreach (var item in lowStock)
+            {
+                <tr><td>@item.Name</td><td>@item.Quantity.Money() @item.Unit</td><td>@item.ReorderBelow.Money()</td></tr>
+            }
+        </tbody>
+    </table>
+}
+
+<h2 class="spaced">الشكاوى والأحداث</h2>
+<div class="tiles">
+    <div class="tile"><span>شكاوى مفتوحة</span><strong>@openComplaints</strong></div>
+    <div class="tile"><span>شكاوى عولجت</span><strong>@closedComplaints</strong></div>
+    <div class="tile"><span>أحداث قادمة</span><strong>@upcomingEvents</strong></div>
+    <div class="tile"><span>إعلانات منشورة</span><strong>@announcements</strong></div>
+</div>
+
+@code {
+    private List<ClassRow> classes = [];
+    private List<TeacherRow> teachers = [];
+    private List<SupplyItem> lowStock = [];
+    private int salaryCount, openComplaints, closedComplaints, upcomingEvents, announcements;
+    private decimal salaryTotal, salaryPaid;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var today = Ui.Today;
+        classes = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent)
+            .OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
+            .Select(c => new ClassRow(
+                c.GradeLevel!.Name + " - " + c.Name,
+                c.Enrollments.Count(e => e.Student!.IsActive),
+                c.Subjects.Count,
+                Db.TimetableSlots.Count(s => s.ClassRoomId == c.Id),
+                Db.Assignments.Count(a => a.ClassSubject!.ClassRoomId == c.Id),
+                Db.Exams.Count(x => x.ClassSubject!.ClassRoomId == c.Id),
+                Db.StudentComplaints.Count(x => x.ResolvedOn == null && x.Student!.Enrollments.Any(e => e.ClassRoomId == c.Id))))
+            .ToListAsync();
+
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName)
+            .Select(t => new TeacherRow(
+                t.FullName, t.Specialty,
+                Db.ClassSubjects.Count(l => l.TeacherId == t.Id && l.ClassRoom!.AcademicYear!.IsCurrent),
+                Db.TimetableSlots.Count(s => s.ClassSubject!.TeacherId == t.Id && s.ClassRoom!.AcademicYear!.IsCurrent)))
+            .ToListAsync();
+
+        var salaries = await Db.SalaryPayments.Where(p => p.Year == today.Year && p.Month == today.Month).ToListAsync();
+        salaryCount = salaries.Count;
+        salaryTotal = salaries.Sum(p => p.Net);
+        salaryPaid = salaries.Where(p => p.PaidOn != null).Sum(p => p.Net);
+
+        lowStock = await Db.SupplyItems.Where(i => i.Quantity <= i.ReorderBelow).OrderBy(i => i.Name).ToListAsync();
+        openComplaints = await Db.StudentComplaints.CountAsync(c => c.ResolvedOn == null);
+        closedComplaints = await Db.StudentComplaints.CountAsync(c => c.ResolvedOn != null);
+        upcomingEvents = await Db.SchoolEvents.CountAsync(e => (e.EndsOn ?? e.StartsOn) >= today);
+        announcements = await Db.Announcements.CountAsync();
+    }
+
+    private sealed record ClassRow(string Label, int Students, int Subjects, int Periods, int Assignments, int Exams, int OpenComplaints);
+    private sealed record TeacherRow(string Name, string? Specialty, int Subjects, int Periods);
+}

@@ -1,0 +1,145 @@
+@page "/events"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الأحداث</PageTitle>
+<h1>أحداث المدرسة</h1>
+
+<form class="card form" method="post" @formname="add-event" @onsubmit="AddAsync">
+    <AntiforgeryToken />
+    <h2>حدث جديد</h2>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <div class="grid">
+        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="اجتماع أولياء الأمور" /></label>
+        <label>النوع
+            <select name="Input.Kind">
+                @foreach (var kind in Enum.GetValues<EventKind>())
+                {
+                    <option value="@((int)kind)" selected="@((int)kind == Input.Kind)">@kind.Name()</option>
+                }
+            </select>
+        </label>
+        <label>يبدأ في <input name="Input.StartsOn" value="@Input.StartsOn.Field()" type="date" required /></label>
+        <label>ينتهي في (إن كان أكثر من يوم) <input name="Input.EndsOn" value="@Input.EndsOn.Field()" type="date" /></label>
+        <label>المكان <input name="Input.Location" value="@Input.Location" maxlength="120" /></label>
+        <label>يخص
+            <select name="Input.ClassRoomId">
+                <option value="">كل المدرسة</option>
+                @foreach (var room in rooms)
+                {
+                    <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+    <button type="submit" class="primary">إضافة</button>
+</form>
+
+<form method="post" @formname="rows" @onsubmit="DeleteAsync">
+    <AntiforgeryToken />
+    <table class="list">
+        <thead><tr><th>التاريخ</th><th>الحدث</th><th>المكان</th><th>يخص</th><th></th><th></th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                var last = row.EndsOn ?? row.StartsOn;
+                <tr class="@(last < Ui.Today ? "past" : null)">
+                    <td>@row.StartsOn.Show()@if (row.EndsOn is { } endsOn) { <span> - @endsOn.Show()</span> }</td>
+                    <td><span class="badge">@row.Kind.Name()</span> <strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
+                    <td>@row.Location</td><td>@(row.Class ?? "كل المدرسة")</td>
+                    <td>
+                        @if (last < Ui.Today)
+                        {
+                            <span class="badge">انتهى</span>
+                        }
+                        else if (row.StartsOn <= Ui.Today)
+                        {
+                            <span class="badge ok">جارٍ الآن</span>
+                        }
+                        else
+                        {
+                            <span class="badge warn">قادم</span>
+                        }
+                    </td>
+                    <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الحدث؟')">حذف</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</form>
+@if (rows.Count == 0)
+{
+    <p class="muted">لا توجد أحداث بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-event")] private NewEvent? PostedInput { get; set; }
+    private NewEvent Input => PostedInput ??= new();
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+
+    private List<Option> rooms = [];
+    private List<Row> rows = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        rooms = await Db.CurrentClassesAsync();
+        var today = Ui.Today;
+        // What is coming first, nearest first; then what has passed, most recent first.
+        var all = await Db.SchoolEvents
+            .Select(e => new Row(e.Id, e.Kind, e.Title, e.Details, e.Location, e.StartsOn, e.EndsOn,
+                e.ClassRoom == null ? null : e.ClassRoom.GradeLevel!.Name + " - " + e.ClassRoom.Name))
+            .ToListAsync();
+        rows = all.Where(e => (e.EndsOn ?? e.StartsOn) >= today).OrderBy(e => e.StartsOn)
+            .Concat(all.Where(e => (e.EndsOn ?? e.StartsOn) < today).OrderByDescending(e => e.StartsOn).Take(100)).ToList();
+    }
+
+    private async Task AddAsync()
+    {
+        // The class comes from the browser: accept it only if it is one of this school's.
+        if (string.IsNullOrWhiteSpace(Input.Title) || Input.StartsOn is null || !Enum.IsDefined((EventKind)Input.Kind) || (Input.ClassRoomId is { } room && rooms.All(r => r.Id != room)))
+        {
+            error = "اكتب عنوان الحدث وتاريخه.";
+            return;
+        }
+        if (Input.EndsOn < Input.StartsOn)
+        {
+            error = "تاريخ النهاية لا يكون قبل البداية.";
+            return;
+        }
+        Db.SchoolEvents.Add(new SchoolEvent
+        {
+            Kind = (EventKind)Input.Kind, Title = Input.Title.Trim(), StartsOn = Input.StartsOn.Value, EndsOn = Input.EndsOn == Input.StartsOn ? null : Input.EndsOn,
+            Location = string.IsNullOrWhiteSpace(Input.Location) ? null : Input.Location.Trim(),
+            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
+            ClassRoomId = Input.ClassRoomId,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/events");
+    }
+
+    private async Task DeleteAsync()
+    {
+        Db.SchoolEvents.RemoveRange(await Db.SchoolEvents.Where(e => e.Id == DeleteId).ToListAsync());
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/events");
+    }
+
+    private sealed record Row(Guid Id, EventKind Kind, string Title, string? Details, string? Location, DateOnly StartsOn, DateOnly? EndsOn, string? Class);
+
+    private sealed class NewEvent
+    {
+        public int Kind { get; set; }
+        public string? Title { get; set; }
+        public string? Details { get; set; }
+        public string? Location { get; set; }
+        public DateOnly? StartsOn { get; set; }
+        public DateOnly? EndsOn { get; set; }
+        public Guid? ClassRoomId { get; set; }
+    }
+}

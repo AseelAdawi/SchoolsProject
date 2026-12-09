@@ -5,7 +5,7 @@
     <Authorized>
         <div class="shell">
             <aside class="side">
-                <div class="brand">@Brand</div>
+                <div class="brand"><img src="logo.svg" alt="" width="34" height="34" />@Brand</div>
                 <nav>
                     <NavLink href="" Match="NavLinkMatch.All">الرئيسية</NavLink>
                     @if (context.User.IsInRole(Roles.PlatformOwner))
@@ -14,9 +14,23 @@
                     }
                     @if (context.User.IsInRole(Roles.SchoolAdmin))
                     {
+                        <span class="group">التعليم</span>
                         <NavLink href="classes">الصفوف</NavLink>
+                        <NavLink href="subjects">المواد</NavLink>
                         <NavLink href="teachers">المعلمون</NavLink>
                         <NavLink href="students">الطلاب</NavLink>
+                        <NavLink href="timetable">جدول الحصص</NavLink>
+                        <NavLink href="assignments">المهام</NavLink>
+                        <span class="group">التواصل</span>
+                        <NavLink href="announcements">الإعلانات</NavLink>
+                        <NavLink href="events">الأحداث</NavLink>
+                        <NavLink href="complaints">الشكاوى</NavLink>
+                        <NavLink href="radio">الإذاعة المدرسية</NavLink>
+                        <NavLink href="meetings">الاجتماعات</NavLink>
+                        <span class="group">الإدارة</span>
+                        <NavLink href="salaries">الرواتب</NavLink>
+                        <NavLink href="supplies">المستلزمات</NavLink>
+                        <NavLink href="reports">التقارير</NavLink>
                     }
                 </nav>
                 <form class="who" method="post" action="logout">
@@ -34,5 +48,5 @@
 </AuthorizeView>
 
 @code {
-    private string Brand => Configuration["Brand:Name"] ?? "إدارة المدارس";
+    private string Brand => Configuration["Brand:Name"] ?? "غِراس";
 }

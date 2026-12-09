@@ -8,8 +8,9 @@
 
 <form class="card login" method="post" @formname="login" @onsubmit="SignInAsync">
     <AntiforgeryToken />
-    <h1>@(Configuration["Brand:Name"] ?? "إدارة المدارس")</h1>
-    <p class="muted">سجّل الدخول إلى لوحة الإدارة</p>
+    <img class="mark" src="logo.svg" alt="" width="64" height="64" />
+    <h1>@(Configuration["Brand:Name"] ?? "غِراس")</h1>
+    <p class="muted">سجّل الدخول إلى لوحة إدارة المدرسة</p>
     @if (failed)
     {
         <p class="error" role="alert">البريد الإلكتروني أو كلمة المرور غير صحيحة.</p>

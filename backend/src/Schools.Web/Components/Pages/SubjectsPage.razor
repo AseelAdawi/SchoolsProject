@@ -1,0 +1,171 @@
+@page "/subjects"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>المواد</PageTitle>
+<h1>المواد</h1>
+
+@if (error is not null)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+<div class="columns">
+    <form class="card form" method="post" @formname="add-subject" @onsubmit="AddSubjectAsync">
+        <AntiforgeryToken />
+        <h2>إضافة مادة</h2>
+        <label>اسم المادة <input name="Subject.Name" value="@Subject.Name" required maxlength="80" placeholder="الرياضيات" /></label>
+        <button type="submit" class="primary">إضافة</button>
+    </form>
+
+    @if (subjects.Count > 0 && rooms.Count > 0)
+    {
+        <form class="card form" method="post" @formname="assign" @onsubmit="AssignAsync">
+            <AntiforgeryToken />
+            <h2>مادة لشعبة</h2>
+            <p class="muted">حدّد أي مادة تُدرَّس في أي شعبة ومن يدرّسها. إعادة الاختيار تغيّر المعلم.</p>
+            <label>الشعبة
+                <select name="Assign.ClassRoomId" required>
+                    @foreach (var room in rooms)
+                    {
+                        <option value="@room.Id" selected="@(room.Id == Assign.ClassRoomId)">@room.Label</option>
+                    }
+                </select>
+            </label>
+            <label>المادة
+                <select name="Assign.SubjectId" required>
+                    @foreach (var subject in subjects)
+                    {
+                        <option value="@subject.Id" selected="@(subject.Id == Assign.SubjectId)">@subject.Name</option>
+                    }
+                </select>
+            </label>
+            <label>المعلم
+                <select name="Assign.TeacherId">
+                    <option value="">لم يُحدَّد بعد</option>
+                    @foreach (var teacher in teachers)
+                    {
+                        <option value="@teacher.Id" selected="@(teacher.Id == Assign.TeacherId)">@teacher.Label</option>
+                    }
+                </select>
+            </label>
+            <button type="submit" class="primary">حفظ</button>
+        </form>
+    }
+</div>
+
+@if (subjects.Count > 0 && rooms.Count == 0)
+{
+    <p class="card muted">أضف الصفوف والشعب من صفحة <a href="classes">الصفوف</a> لتوزّع المواد عليها.</p>
+}
+
+<form method="post" @formname="rows" @onsubmit="DeleteAsync">
+    <AntiforgeryToken />
+    @if (subjects.Count > 0)
+    {
+        <h2>مواد المدرسة</h2>
+        <div class="chips">
+            @foreach (var subject in subjects)
+            {
+                <span class="chip">@subject.Name
+                    <button class="danger" name="DeleteSubjectId" value="@subject.Id" title="حذف المادة" onclick="return confirm('حذف هذه المادة؟')">×</button>
+                </span>
+            }
+        </div>
+    }
+    @if (links.Count > 0)
+    {
+        <h2>المواد في الشعب</h2>
+        <table class="list">
+            <thead><tr><th>الشعبة</th><th>المادة</th><th>المعلم</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var link in links)
+                {
+                    <tr>
+                        <td>@link.Class</td><td>@link.Subject</td>
+                        <td>@(link.Teacher ?? "لم يُحدَّد بعد")</td>
+                        <td class="actions"><button class="danger" name="DeleteLinkId" value="@link.Id" onclick="return confirm('إزالة المادة من هذه الشعبة؟')">إزالة</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</form>
+@if (subjects.Count == 0)
+{
+    <p class="muted">لا توجد مواد بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Subject", FormName = "add-subject")] private NewSubject? PostedSubject { get; set; }
+    private NewSubject Subject => PostedSubject ??= new();
+    [SupplyParameterFromForm(Name = "Assign", FormName = "assign")] private NewLink? PostedAssign { get; set; }
+    private NewLink Assign => PostedAssign ??= new();
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteSubjectId { get; set; }
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteLinkId { get; set; }
+
+    private List<Subject> subjects = [];
+    private List<Option> rooms = [];
+    private List<Option> teachers = [];
+    private List<Link> links = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        subjects = await Db.Subjects.OrderBy(s => s.Name).ToListAsync();
+        rooms = await Db.CurrentClassesAsync();
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).Select(t => new Option(t.Id, t.FullName)).ToListAsync();
+        links = await Db.ClassSubjects.Where(l => l.ClassRoom!.AcademicYear!.IsCurrent)
+            .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name).ThenBy(l => l.Subject!.Name)
+            .Select(l => new Link(l.Id, l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name, l.Subject!.Name, l.Teacher!.FullName))
+            .ToListAsync();
+    }
+
+    private async Task AddSubjectAsync()
+    {
+        var name = Subject.Name?.Trim();
+        if (string.IsNullOrEmpty(name)) { error = "اكتب اسم المادة."; return; }
+        if (subjects.Any(s => s.Name == name)) { error = "هذه المادة موجودة."; return; }
+        Db.Subjects.Add(new Subject { Name = name });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/subjects");
+    }
+
+    private async Task AssignAsync()
+    {
+        // The ids come from the browser: accept them only if they are this school's.
+        if (rooms.All(r => r.Id != Assign.ClassRoomId) || subjects.All(s => s.Id != Assign.SubjectId)
+            || (Assign.TeacherId is { } chosen && teachers.All(t => t.Id != chosen)))
+        {
+            error = "اختر الشعبة والمادة.";
+            return;
+        }
+        var link = await Db.ClassSubjects.SingleOrDefaultAsync(l => l.ClassRoomId == Assign.ClassRoomId && l.SubjectId == Assign.SubjectId);
+        if (link is null)
+            Db.ClassSubjects.Add(link = new ClassSubject { ClassRoomId = Assign.ClassRoomId, SubjectId = Assign.SubjectId });
+        link.TeacherId = Assign.TeacherId;
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/subjects");
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (DeleteSubjectId is { } subjectId)
+            Db.Subjects.RemoveRange(await Db.Subjects.Where(s => s.Id == subjectId).ToListAsync());
+        if (DeleteLinkId is { } linkId)
+            Db.ClassSubjects.RemoveRange(await Db.ClassSubjects.Where(l => l.Id == linkId).ToListAsync());
+        if (!await Db.TrySaveAsync())
+        {
+            error = DeleteSubjectId is null
+                ? "لا يمكن إزالة المادة من الشعبة لأن لها حصصاً أو مهاماً أو امتحانات."
+                : "لا يمكن حذف المادة لأنها مستخدمة في شعبة. أزلها من الشعب أولاً.";
+            return;
+        }
+        Navigation.NavigateTo("/subjects");
+    }
+
+    private sealed record Link(Guid Id, string Class, string Subject, string? Teacher);
+    private sealed class NewSubject { public string? Name { get; set; } }
+    private sealed class NewLink { public Guid ClassRoomId { get; set; } public Guid SubjectId { get; set; } public Guid? TeacherId { get; set; } }
+}

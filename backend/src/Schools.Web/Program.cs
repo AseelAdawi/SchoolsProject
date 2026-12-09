@@ -55,6 +55,8 @@ builder.Services.AddAuthentication().AddJwtBearer(o =>
     };
 });
 builder.Services.AddAuthorization();
+// On a developer's machine the app also runs in a browser, from another address.
+builder.Services.AddCors(o => o.AddPolicy("apps", p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddSingleton(new ApiTokens(jwtKey));
 
 builder.Services.AddCascadingAuthenticationState();
@@ -71,6 +73,7 @@ if (!app.Environment.IsDevelopment())
 app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"),
     dashboard => dashboard.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true));
 
+if (app.Environment.IsDevelopment()) app.UseCors("apps");
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();

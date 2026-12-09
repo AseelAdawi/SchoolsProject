@@ -42,6 +42,12 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
     public DbSet<SalaryPayment> SalaryPayments => Set<SalaryPayment>();
     public DbSet<SupplyItem> SupplyItems => Set<SupplyItem>();
     public DbSet<SupplyMovement> SupplyMovements => Set<SupplyMovement>();
+    public DbSet<TimetableSlot> TimetableSlots => Set<TimetableSlot>();
+    public DbSet<Announcement> Announcements => Set<Announcement>();
+    public DbSet<StudentComplaint> StudentComplaints => Set<StudentComplaint>();
+    public DbSet<SchoolEvent> SchoolEvents => Set<SchoolEvent>();
+    public DbSet<RadioTopic> RadioTopics => Set<RadioTopic>();
+    public DbSet<StaffMeeting> StaffMeetings => Set<StaffMeeting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -84,6 +90,8 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
         b.Entity<Attendance>().HasIndex(e => new { e.StudentId, e.Day }).IsUnique();
         b.Entity<SalaryPayment>().HasIndex(e => new { e.TeacherId, e.Year, e.Month }).IsUnique();
         b.Entity<SalaryPayment>().Ignore(e => e.Net);
+        // A class has one lesson in a period.
+        b.Entity<TimetableSlot>().HasIndex(e => new { e.ClassRoomId, e.Day, e.Period }).IsUnique();
     }
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)

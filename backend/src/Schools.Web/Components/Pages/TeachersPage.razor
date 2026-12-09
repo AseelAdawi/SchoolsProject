@@ -1,33 +1,67 @@
 @page "/teachers"
 @attribute [Authorize(Roles = Roles.SchoolAdmin)]
 @inject SchoolsDbContext Db
+@inject UserManager<AppUser> Users
 @inject NavigationManager Navigation
 
 <PageTitle>المعلمون</PageTitle>
 <h1>المعلمون</h1>
 
-<form class="card form" method="post" @formname="add-teacher" @onsubmit="AddAsync">
-    <AntiforgeryToken />
-    <h2>إضافة معلم</h2>
-    @if (error is not null)
-    {
-        <p class="error" role="alert">@error</p>
-    }
-    <div class="grid">
+@if (error is not null)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+<div class="columns">
+    <form class="card form" method="post" @formname="add-teacher" @onsubmit="AddAsync">
+        <AntiforgeryToken />
+        <h2>إضافة معلم</h2>
         <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" /></label>
         <label>الهاتف <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
         <label>التخصص <input name="Input.Specialty" value="@Input.Specialty" maxlength="80" /></label>
         <label>الراتب الأساسي الشهري <input name="Input.BaseSalary" value="@Input.BaseSalary" type="number" min="0" step="0.01" dir="ltr" /></label>
-    </div>
-    <button type="submit" class="primary">إضافة</button>
-</form>
+        <button type="submit" class="primary">إضافة</button>
+    </form>
+
+    @if (teachers.Any(t => t.Email == null))
+    {
+        <form class="card form" method="post" @formname="add-account" @onsubmit="AddAccountAsync">
+            <AntiforgeryToken />
+            <h2>حساب دخول للتطبيق</h2>
+            <p class="muted">يدخل به المعلم إلى تطبيق غِراس ليرى حصصه ويكتب المهام ويدخل العلامات.</p>
+            <label>المعلم
+                <select name="Account.TeacherId" required>
+                    @foreach (var teacher in teachers.Where(t => t.Email == null))
+                    {
+                        <option value="@teacher.Id" selected="@(teacher.Id == Account.TeacherId)">@teacher.FullName</option>
+                    }
+                </select>
+            </label>
+            <label>البريد الإلكتروني <input name="Account.Email" value="@Account.Email" type="email" required maxlength="120" dir="ltr" autocomplete="off" /></label>
+            <label>كلمة المرور (8 أحرف على الأقل، فيها حرف صغير ورقم) <input name="Account.Password" type="password" required minlength="8" dir="ltr" autocomplete="new-password" /></label>
+            <button type="submit" class="primary">إنشاء الحساب</button>
+        </form>
+    }
+</div>
 
 <table class="list">
-    <thead><tr><th>الاسم</th><th>التخصص</th><th>الهاتف</th><th>الراتب الأساسي</th></tr></thead>
+    <thead><tr><th>الاسم</th><th>التخصص</th><th>الهاتف</th><th>الراتب الأساسي</th><th>حساب التطبيق</th></tr></thead>
     <tbody>
         @foreach (var teacher in teachers)
         {
-            <tr><td>@teacher.FullName</td><td>@teacher.Specialty</td><td dir="ltr">@teacher.Phone</td><td>@teacher.BaseSalary.ToString("0.##")</td></tr>
+            <tr>
+                <td>@teacher.FullName</td><td>@teacher.Specialty</td><td dir="ltr">@teacher.Phone</td><td>@teacher.BaseSalary.Money()</td>
+                <td>
+                    @if (teacher.Email is null)
+                    {
+                        <span class="badge">لا يوجد</span>
+                    }
+                    else
+                    {
+                        <span dir="ltr">@teacher.Email</span>
+                    }
+                </td>
+            </tr>
         }
     </tbody>
 </table>
@@ -37,13 +71,18 @@
 }
 
 @code {
-    [SupplyParameterFromForm(Name = "Input")] private NewTeacher? PostedInput { get; set; }
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-teacher")] private NewTeacher? PostedInput { get; set; }
     private NewTeacher Input => PostedInput ??= new();
-    private List<Teacher> teachers = [];
+    [SupplyParameterFromForm(Name = "Account", FormName = "add-account")] private NewAccount? PostedAccount { get; set; }
+    private NewAccount Account => PostedAccount ??= new();
+    private List<Row> teachers = [];
     private string? error;
 
     protected override async Task OnInitializedAsync() =>
-        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).ToListAsync();
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName)
+            .Select(t => new Row(t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary,
+                Db.Users.Where(u => u.Id == t.UserId).Select(u => u.Email).FirstOrDefault()))
+            .ToListAsync();
 
     private async Task AddAsync()
     {
@@ -66,6 +105,38 @@
         Navigation.NavigateTo("/teachers");
     }
 
+    private async Task AddAccountAsync()
+    {
+        var email = Account.Email?.Trim();
+        var teacher = await Db.Teachers.SingleOrDefaultAsync(t => t.Id == Account.TeacherId && t.UserId == null);
+        if (teacher is null || string.IsNullOrEmpty(email))
+        {
+            error = "اختر المعلم واكتب بريده الإلكتروني.";
+            return;
+        }
+        if (await Users.FindByEmailAsync(email) is not null)
+        {
+            error = "هذا البريد الإلكتروني مستخدم من قبل.";
+            return;
+        }
+        // The account and its link to the teacher are created together or not at all.
+        await using var transaction = await Db.Database.BeginTransactionAsync();
+        var user = new AppUser { UserName = email, Email = email, FullName = teacher.FullName, SchoolId = teacher.SchoolId };
+        if (!(await Users.CreateAsync(user, Account.Password ?? "")).Succeeded)
+        {
+            await transaction.RollbackAsync();
+            error = "تعذر إنشاء الحساب: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
+            return;
+        }
+        await Users.AddToRoleAsync(user, Roles.Teacher);
+        teacher.UserId = user.Id;
+        await Db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        Navigation.NavigateTo("/teachers");
+    }
+
+    private sealed record Row(Guid Id, string FullName, string? Specialty, string? Phone, decimal BaseSalary, string? Email);
+
     private sealed class NewTeacher
     {
         public string? FullName { get; set; }
@@ -73,4 +144,6 @@
         public string? Specialty { get; set; }
         public decimal? BaseSalary { get; set; }
     }
+
+    private sealed class NewAccount { public Guid TeacherId { get; set; } public string? Email { get; set; } public string? Password { get; set; } }
 }

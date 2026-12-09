@@ -33,5 +33,9 @@
         tiles.Add(("الطلاب", await Db.Students.CountAsync(s => s.IsActive)));
         tiles.Add(("المعلمون", await Db.Teachers.CountAsync(t => t.IsActive)));
         tiles.Add(("الصفوف", await Db.ClassRooms.CountAsync(c => c.AcademicYear!.IsCurrent)));
+        tiles.Add(("المواد", await Db.Subjects.CountAsync()));
+        tiles.Add(("شكاوى مفتوحة", await Db.StudentComplaints.CountAsync(c => c.ResolvedOn == null)));
+        tiles.Add(("أحداث قادمة", await Db.SchoolEvents.CountAsync(e => (e.EndsOn ?? e.StartsOn) >= Ui.Today)));
+        tiles.Add(("أصناف تحتاج شراء", await Db.SupplyItems.CountAsync(i => i.Quantity <= i.ReorderBelow)));
     }
 }

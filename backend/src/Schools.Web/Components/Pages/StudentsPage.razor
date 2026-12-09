@@ -1,10 +1,16 @@
 @page "/students"
 @attribute [Authorize(Roles = Roles.SchoolAdmin)]
 @inject SchoolsDbContext Db
+@inject UserManager<AppUser> Users
 @inject NavigationManager Navigation
 
 <PageTitle>الطلاب</PageTitle>
 <h1>الطلاب</h1>
+
+@if (error is not null)
+{
+    <p class="error" role="alert">@error</p>
+}
 
 @if (rooms.Count == 0)
 {
@@ -12,17 +18,13 @@
 }
 else
 {
-    <form class="card form" method="post" @formname="add-student" @onsubmit="AddAsync">
-        <AntiforgeryToken />
-        <h2>تسجيل طالب</h2>
-        @if (error is not null)
-        {
-            <p class="error" role="alert">@error</p>
-        }
-        <div class="grid">
+    <div class="columns">
+        <form class="card form" method="post" @formname="add-student" @onsubmit="AddAsync">
+            <AntiforgeryToken />
+            <h2>تسجيل طالب</h2>
             <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" /></label>
             <label>رقم الطالب <input name="Input.StudentNumber" value="@Input.StudentNumber" maxlength="30" dir="ltr" /></label>
-            <label>تاريخ الميلاد <input name="Input.BornOn" value="@Input.BornOn?.ToString("yyyy-MM-dd")" type="date" /></label>
+            <label>تاريخ الميلاد <input name="Input.BornOn" value="@Input.BornOn.Field()" type="date" /></label>
             <label>الشعبة
                 <select name="Input.ClassRoomId" required>
                     @foreach (var room in rooms)
@@ -31,17 +33,52 @@ else
                     }
                 </select>
             </label>
-        </div>
-        <button type="submit" class="primary">تسجيل</button>
-    </form>
+            <button type="submit" class="primary">تسجيل</button>
+        </form>
+
+        @if (students.Count > 0)
+        {
+            <form class="card form" method="post" @formname="add-guardian" @onsubmit="AddGuardianAsync">
+                <AntiforgeryToken />
+                <h2>ولي أمر وحسابه في التطبيق</h2>
+                <p class="muted">يدخل به ولي الأمر إلى تطبيق غِراس ليتابع ابنه. لإضافة أخ آخر لنفس ولي الأمر اكتب بريده نفسه واترك كلمة المرور فارغة.</p>
+                <label>الطالب
+                    <select name="Parent.StudentId" required>
+                        @foreach (var student in students)
+                        {
+                            <option value="@student.Id" selected="@(student.Id == Parent.StudentId)">@student.Name</option>
+                        }
+                    </select>
+                </label>
+                <label>اسم ولي الأمر <input name="Parent.FullName" value="@Parent.FullName" required maxlength="120" /></label>
+                <label>صلة القرابة <input name="Parent.Relation" value="@Parent.Relation" maxlength="30" placeholder="الأم" /></label>
+                <label>الهاتف <input name="Parent.Phone" value="@Parent.Phone" maxlength="30" dir="ltr" /></label>
+                <label>البريد الإلكتروني <input name="Parent.Email" value="@Parent.Email" type="email" required maxlength="120" dir="ltr" autocomplete="off" /></label>
+                <label>كلمة المرور (8 أحرف على الأقل، فيها حرف صغير ورقم) <input name="Parent.Password" type="password" minlength="8" dir="ltr" autocomplete="new-password" /></label>
+                <button type="submit" class="primary">حفظ</button>
+            </form>
+        }
+    </div>
 }
 
 <table class="list">
-    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>الصف</th></tr></thead>
+    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>الصف</th><th>أولياء الأمور</th></tr></thead>
     <tbody>
         @foreach (var student in students)
         {
-            <tr><td>@student.Name</td><td dir="ltr">@student.Number</td><td>@student.Class</td></tr>
+            <tr>
+                <td>@student.Name</td><td dir="ltr">@student.Number</td><td>@student.Class</td>
+                <td>
+                    @if (student.Guardians.Count == 0)
+                    {
+                        <span class="badge">لا يوجد</span>
+                    }
+                    else
+                    {
+                        @string.Join("، ", student.Guardians)
+                    }
+                </td>
+            </tr>
         }
     </tbody>
 </table>
@@ -51,21 +88,22 @@ else
 }
 
 @code {
-    [SupplyParameterFromForm(Name = "Input")] private NewStudent? PostedInput { get; set; }
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-student")] private NewStudent? PostedInput { get; set; }
     private NewStudent Input => PostedInput ??= new();
-    private List<Room> rooms = [];
+    [SupplyParameterFromForm(Name = "Parent", FormName = "add-guardian")] private NewGuardian? PostedParent { get; set; }
+    private NewGuardian Parent => PostedParent ??= new();
+    private List<Option> rooms = [];
     private List<Row> students = [];
     private string? error;
 
     protected override async Task OnInitializedAsync()
     {
-        rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent)
-            .OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
-            .Select(c => new Room(c.Id, c.GradeLevel!.Name + " - " + c.Name)).ToListAsync();
+        rooms = await Db.CurrentClassesAsync();
         students = await Db.Students.Where(s => s.IsActive).OrderBy(s => s.FullName)
-            .Select(s => new Row(s.FullName, s.StudentNumber,
+            .Select(s => new Row(s.Id, s.FullName, s.StudentNumber,
                 s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent)
-                    .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault()))
+                    .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault(),
+                s.Guardians.Select(link => link.Guardian!.FullName + (link.Relation == null ? "" : " (" + link.Relation + ")")).ToList()))
             .ToListAsync();
     }
 
@@ -84,8 +122,55 @@ else
         Navigation.NavigateTo("/students");
     }
 
-    private sealed record Room(Guid Id, string Label);
-    private sealed record Row(string Name, string? Number, string? Class);
+    private async Task AddGuardianAsync()
+    {
+        var email = Parent.Email?.Trim();
+        if (students.All(s => s.Id != Parent.StudentId) || string.IsNullOrWhiteSpace(Parent.FullName) || string.IsNullOrEmpty(email))
+        {
+            error = "اختر الطالب واكتب اسم ولي الأمر وبريده الإلكتروني.";
+            return;
+        }
+        var relation = string.IsNullOrWhiteSpace(Parent.Relation) ? null : Parent.Relation.Trim();
+        var user = await Users.FindByEmailAsync(email);
+        if (user is not null)
+        {
+            // A known address: it must be a guardian of this school, who then gets one more child.
+            var known = await Db.Guardians.SingleOrDefaultAsync(g => g.UserId == user.Id);
+            if (known is null)
+            {
+                error = "هذا البريد الإلكتروني مستخدم لحساب آخر.";
+                return;
+            }
+            if (await Db.StudentGuardians.AnyAsync(link => link.GuardianId == known.Id && link.StudentId == Parent.StudentId))
+            {
+                error = "ولي الأمر هذا مسجل لهذا الطالب.";
+                return;
+            }
+            Db.StudentGuardians.Add(new StudentGuardian { StudentId = Parent.StudentId, GuardianId = known.Id, Relation = relation });
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo("/students");
+            return;
+        }
+
+        // The account, the guardian and the link to the child are created together or not at all.
+        await using var transaction = await Db.Database.BeginTransactionAsync();
+        var schoolId = await Db.Students.Where(s => s.Id == Parent.StudentId).Select(s => s.SchoolId).SingleAsync();
+        user = new AppUser { UserName = email, Email = email, FullName = Parent.FullName.Trim(), SchoolId = schoolId };
+        if (!(await Users.CreateAsync(user, Parent.Password ?? "")).Succeeded)
+        {
+            await transaction.RollbackAsync();
+            error = "تعذر إنشاء الحساب: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
+            return;
+        }
+        await Users.AddToRoleAsync(user, Roles.Guardian);
+        var guardian = new Guardian { FullName = user.FullName, Phone = Parent.Phone?.Trim(), UserId = user.Id };
+        Db.StudentGuardians.Add(new StudentGuardian { StudentId = Parent.StudentId, Guardian = guardian, Relation = relation });
+        await Db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        Navigation.NavigateTo("/students");
+    }
+
+    private sealed record Row(Guid Id, string Name, string? Number, string? Class, List<string> Guardians);
 
     private sealed class NewStudent
     {
@@ -93,5 +178,15 @@ else
         public string? StudentNumber { get; set; }
         public DateOnly? BornOn { get; set; }
         public Guid ClassRoomId { get; set; }
+    }
+
+    private sealed class NewGuardian
+    {
+        public Guid StudentId { get; set; }
+        public string? FullName { get; set; }
+        public string? Relation { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public string? Password { get; set; }
     }
 }

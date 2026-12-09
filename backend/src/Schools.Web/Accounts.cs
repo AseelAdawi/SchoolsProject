@@ -78,7 +78,7 @@ public static class Startup
     }
 }
 
-public static class Api
+public static partial class Api
 {
     public record LoginRequest(string Email, string Password);
 
@@ -116,6 +116,8 @@ public static class Api
                 })
                 .ToListAsync();
         }).RequireAuthorization(Bearer(Roles.Guardian));
+
+        MapAppApi(api);
 
         app.MapPost("/logout", async (SignInManager<AppUser> signIn) =>
         {

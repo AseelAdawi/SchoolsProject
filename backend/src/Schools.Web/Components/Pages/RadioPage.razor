@@ -1,0 +1,140 @@
+@page "/radio"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الإذاعة المدرسية</PageTitle>
+<h1>الإذاعة المدرسية</h1>
+
+<form class="card form" method="post" @formname="add-topic" @onsubmit="AddAsync">
+    <AntiforgeryToken />
+    <h2>موضوع جديد</h2>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    <div class="grid">
+        <label>الموضوع <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="النظافة من الإيمان" /></label>
+        <label>اليوم <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
+        <label>المدة
+            <select name="Input.WholeWeek">
+                <option value="false" selected="@(!Input.WholeWeek)">هذا اليوم فقط</option>
+                <option value="true" selected="@Input.WholeWeek">أسبوع هذا اليوم كله</option>
+            </select>
+        </label>
+        <label>الشعبة التي تقدّمه
+            <select name="Input.ClassRoomId">
+                <option value="">لم تُحدَّد</option>
+                @foreach (var room in rooms)
+                {
+                    <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
+                }
+            </select>
+        </label>
+        <label>المعلم المشرف
+            <select name="Input.TeacherId">
+                <option value="">لم يُحدَّد</option>
+                @foreach (var teacher in teachers)
+                {
+                    <option value="@teacher.Id" selected="@(teacher.Id == Input.TeacherId)">@teacher.Label</option>
+                }
+            </select>
+        </label>
+    </div>
+    <label>الفقرات والتفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+    <button type="submit" class="primary">إضافة</button>
+</form>
+
+<form method="post" @formname="rows" @onsubmit="DeleteAsync">
+    <AntiforgeryToken />
+    <table class="list">
+        <thead><tr><th>التاريخ</th><th>الموضوع</th><th>الشعبة</th><th>المشرف</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr class="@(row.Last < Ui.Today ? "past" : null)">
+                    <td>
+                        @if (row.WholeWeek)
+                        {
+                            <span class="badge ok">أسبوع</span> <span>@row.Day.Show() - @row.Last.Show()</span>
+                        }
+                        else
+                        {
+                            <span>@row.Day.DayOfWeek.Name() @row.Day.Show()</span>
+                        }
+                    </td>
+                    <td><strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
+                    <td>@row.Class</td><td>@row.Teacher</td>
+                    <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الموضوع؟')">حذف</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</form>
+@if (rows.Count == 0)
+{
+    <p class="muted">لا توجد مواضيع بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-topic")] private NewTopic? PostedInput { get; set; }
+    private NewTopic Input => PostedInput ??= new() { Day = Ui.Today };
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+
+    private List<Option> rooms = [];
+    private List<Option> teachers = [];
+    private List<Row> rows = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        rooms = await Db.CurrentClassesAsync();
+        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).Select(t => new Option(t.Id, t.FullName)).ToListAsync();
+        rows = (await Db.RadioTopics.OrderByDescending(r => r.Day).Take(120)
+            .Select(r => new
+            {
+                r.Id, r.Day, r.WholeWeek, r.Title, r.Details,
+                Class = r.ClassRoom == null ? null : r.ClassRoom.GradeLevel!.Name + " - " + r.ClassRoom.Name,
+                Teacher = r.Teacher == null ? null : r.Teacher.FullName,
+            }).ToListAsync())
+            .Select(r => new Row(r.Id, r.Day, r.WholeWeek ? r.Day.AddDays(6) : r.Day, r.WholeWeek, r.Title, r.Details, r.Class, r.Teacher)).ToList();
+    }
+
+    private async Task AddAsync()
+    {
+        // The ids come from the browser: accept them only if they are this school's.
+        if (string.IsNullOrWhiteSpace(Input.Title) || Input.Day is null
+            || (Input.ClassRoomId is { } room && rooms.All(r => r.Id != room)) || (Input.TeacherId is { } teacher && teachers.All(t => t.Id != teacher)))
+        {
+            error = "اكتب الموضوع واختر اليوم.";
+            return;
+        }
+        Db.RadioTopics.Add(new RadioTopic
+        {
+            Day = Input.WholeWeek ? Api.WeekStart(Input.Day.Value) : Input.Day.Value, WholeWeek = Input.WholeWeek, Title = Input.Title.Trim(),
+            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
+            ClassRoomId = Input.ClassRoomId, TeacherId = Input.TeacherId,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/radio");
+    }
+
+    private async Task DeleteAsync()
+    {
+        Db.RadioTopics.RemoveRange(await Db.RadioTopics.Where(r => r.Id == DeleteId).ToListAsync());
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/radio");
+    }
+
+    private sealed record Row(Guid Id, DateOnly Day, DateOnly Last, bool WholeWeek, string Title, string? Details, string? Class, string? Teacher);
+
+    private sealed class NewTopic
+    {
+        public string? Title { get; set; }
+        public string? Details { get; set; }
+        public DateOnly? Day { get; set; }
+        public bool WholeWeek { get; set; }
+        public Guid? ClassRoomId { get; set; }
+        public Guid? TeacherId { get; set; }
+    }
+}

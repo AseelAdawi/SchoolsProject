@@ -1,0 +1,178 @@
+@page "/salaries"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الرواتب</PageTitle>
+<h1>الرواتب</h1>
+
+<form class="card pick" method="get">
+    <label>الشهر <input name="month" type="month" value="@MonthKey" required dir="ltr" /></label>
+    <button type="submit" class="primary">عرض</button>
+</form>
+
+@if (error is not null)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+@if (missing > 0)
+{
+    <form class="card form" method="post" @formname="prepare" @onsubmit="PrepareAsync">
+        <AntiforgeryToken />
+        <p>@missing من المعلمين ليس لهم راتب مسجل لشهر @MonthKey. التجهيز ينشئ راتب كل منهم من راتبه الأساسي، ثم تعدّل العلاوات والخصومات.</p>
+        <button type="submit" class="primary">تجهيز رواتب الشهر</button>
+    </form>
+}
+else if (rows.Count == 0)
+{
+    <p class="card muted">لا يوجد معلمون بعد. أضفهم من صفحة <a href="teachers">المعلمون</a> مع الراتب الأساسي.</p>
+}
+
+@if (rows.Count > 0)
+{
+    <div class="tiles">
+        <div class="tile"><span>إجمالي الصافي</span><strong>@rows.Sum(r => r.Net).Money()</strong></div>
+        <div class="tile"><span>المدفوع</span><strong>@rows.Where(r => r.PaidOn != null).Sum(r => r.Net).Money()</strong></div>
+        <div class="tile"><span>المتبقي</span><strong>@rows.Where(r => r.PaidOn == null).Sum(r => r.Net).Money()</strong></div>
+    </div>
+
+    @if (rows.Any(r => r.PaidOn == null))
+    {
+        <form class="card form" method="post" @formname="adjust" @onsubmit="AdjustAsync">
+            <AntiforgeryToken />
+            <h2>علاوات وخصومات</h2>
+            <div class="grid">
+                <label>المعلم
+                    <select name="Adjust.PaymentId" required>
+                        @foreach (var row in rows.Where(r => r.PaidOn == null))
+                        {
+                            <option value="@row.Id" selected="@(row.Id == Adjust.PaymentId)">@row.Teacher</option>
+                        }
+                    </select>
+                </label>
+                <label>العلاوات <input name="Adjust.Allowances" value="@Adjust.Allowances.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+                <label>الخصومات <input name="Adjust.Deductions" value="@Adjust.Deductions.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+                <label>ملاحظة <input name="Adjust.Note" value="@Adjust.Note" maxlength="200" /></label>
+            </div>
+            <button type="submit" class="primary">حفظ</button>
+        </form>
+    }
+
+    <form method="post" @formname="rows" @onsubmit="RowAsync">
+        <AntiforgeryToken />
+        <table class="list">
+            <thead><tr><th>المعلم</th><th>الأساسي</th><th>العلاوات</th><th>الخصومات</th><th>الصافي</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var row in rows)
+                {
+                    <tr>
+                        <td>@row.Teacher</td><td>@row.BaseSalary.Money()</td><td>@row.Allowances.Money()</td><td>@row.Deductions.Money()</td>
+                        <td><strong>@row.Net.Money()</strong></td><td>@row.Note</td>
+                        @if (row.PaidOn is { } paidOn)
+                        {
+                            <td><span class="badge ok">دُفع @paidOn.Show()</span></td>
+                            <td class="actions"><button class="danger" name="UnpayId" value="@row.Id" onclick="return confirm('إلغاء تسجيل الدفع؟')">إلغاء الدفع</button></td>
+                        }
+                        else
+                        {
+                            <td><span class="badge warn">لم يُدفع</span></td>
+                            <td class="actions">
+                                <button class="small" name="PayId" value="@row.Id">تسجيل الدفع</button>
+                                <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف راتب هذا الشهر لهذا المعلم؟')">حذف</button>
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </form>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "month")] private string? Month { get; set; }
+    [SupplyParameterFromForm(Name = "Adjust", FormName = "adjust")] private Adjustment? PostedAdjust { get; set; }
+    private Adjustment Adjust => PostedAdjust ??= new() { Allowances = 0, Deductions = 0 };
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? PayId { get; set; }
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? UnpayId { get; set; }
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+
+    private int year, month, missing;
+    private List<Row> rows = [];
+    private string? error;
+
+    private string MonthKey => $"{year:0000}-{month:00}";
+    private string Here => "/salaries?month=" + MonthKey;
+
+    protected override async Task OnInitializedAsync()
+    {
+        (year, month) = (Ui.Today.Year, Ui.Today.Month);
+        var parts = (Month ?? "").Split('-');
+        if (parts.Length == 2 && int.TryParse(parts[0], out var y) && int.TryParse(parts[1], out var m) && y is > 2000 and < 2200 && m is >= 1 and <= 12)
+            (year, month) = (y, m);
+
+        var payments = await Db.SalaryPayments.Where(p => p.Year == year && p.Month == month)
+            .Include(p => p.Teacher).OrderBy(p => p.Teacher!.FullName).ToListAsync();
+        rows = payments.Select(p => new Row(p.Id, p.Teacher!.FullName, p.BaseSalary, p.Allowances, p.Deductions, p.Net, p.Note, p.PaidOn)).ToList();
+        missing = await Db.Teachers.CountAsync(t => t.IsActive && !Db.SalaryPayments.Any(p => p.TeacherId == t.Id && p.Year == year && p.Month == month));
+    }
+
+    private async Task PrepareAsync()
+    {
+        var teachers = await Db.Teachers
+            .Where(t => t.IsActive && !Db.SalaryPayments.Any(p => p.TeacherId == t.Id && p.Year == year && p.Month == month))
+            .ToListAsync();
+        foreach (var teacher in teachers)
+            Db.SalaryPayments.Add(new SalaryPayment { TeacherId = teacher.Id, Year = year, Month = month, BaseSalary = teacher.BaseSalary });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo(Here);
+    }
+
+    private async Task AdjustAsync()
+    {
+        var payment = await Db.SalaryPayments.SingleOrDefaultAsync(p => p.Id == Adjust.PaymentId && p.Year == year && p.Month == month);
+        if (payment is null || Adjust.Allowances is not >= 0 || Adjust.Deductions is not >= 0)
+        {
+            error = "اختر المعلم واكتب العلاوات والخصومات (صفر إن لم توجد).";
+            return;
+        }
+        if (payment.PaidOn is not null)
+        {
+            error = "هذا الراتب مدفوع. ألغِ الدفع أولاً لتعدّله.";
+            return;
+        }
+        if (Adjust.Deductions > payment.BaseSalary + Adjust.Allowances)
+        {
+            error = "الخصومات أكبر من الراتب مع العلاوات.";
+            return;
+        }
+        (payment.Allowances, payment.Deductions) = (Adjust.Allowances.Value, Adjust.Deductions.Value);
+        payment.Note = string.IsNullOrWhiteSpace(Adjust.Note) ? null : Adjust.Note.Trim();
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo(Here);
+    }
+
+    private async Task RowAsync()
+    {
+        var id = PayId ?? UnpayId ?? DeleteId;
+        var payment = await Db.SalaryPayments.SingleOrDefaultAsync(p => p.Id == id);
+        if (payment is not null)
+        {
+            if (PayId is not null) payment.PaidOn ??= Ui.Today;
+            else if (UnpayId is not null) payment.PaidOn = null;
+            else if (payment.PaidOn is null) Db.SalaryPayments.Remove(payment);
+            await Db.SaveChangesAsync();
+        }
+        Navigation.NavigateTo(Here);
+    }
+
+    private sealed record Row(Guid Id, string Teacher, decimal BaseSalary, decimal Allowances, decimal Deductions, decimal Net, string? Note, DateOnly? PaidOn);
+
+    private sealed class Adjustment
+    {
+        public Guid PaymentId { get; set; }
+        public decimal? Allowances { get; set; }
+        public decimal? Deductions { get; set; }
+        public string? Note { get; set; }
+    }
+}

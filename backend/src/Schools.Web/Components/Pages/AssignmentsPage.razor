@@ -1,0 +1,158 @@
+@page "/assignments"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>المهام</PageTitle>
+<h1>المهام اليومية والأسبوعية</h1>
+
+@if (links.Count == 0)
+{
+    <p class="card muted">المهمة تُعطى لشعبة في مادة. وزّع المواد على الشعب أولاً من صفحة <a href="subjects">المواد</a>.</p>
+}
+else
+{
+    <form class="card form" method="post" @formname="add-assignment" @onsubmit="AddAsync">
+        <AntiforgeryToken />
+        <h2>إضافة مهمة</h2>
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <div class="grid">
+            <label>الشعبة والمادة
+                <select name="Input.ClassSubjectId" required>
+                    @foreach (var link in links)
+                    {
+                        <option value="@link.Id" selected="@(link.Id == Input.ClassSubjectId)">@link.Label</option>
+                    }
+                </select>
+            </label>
+            <label>النوع
+                <select name="Input.Kind">
+                    <option value="0" selected="@(Input.Kind == 0)">يومية</option>
+                    <option value="1" selected="@(Input.Kind == 1)">أسبوعية</option>
+                </select>
+            </label>
+            <label>تُعطى في <input name="Input.AssignedOn" value="@Input.AssignedOn.Field()" type="date" required /></label>
+            <label>موعد التسليم <input name="Input.DueOn" value="@Input.DueOn.Field()" type="date" required /></label>
+        </div>
+        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="حل تمارين الصفحة 24" /></label>
+        <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+        <button type="submit" class="primary">إضافة</button>
+    </form>
+}
+
+@if (rooms.Count > 1)
+{
+    <form class="card pick" method="get">
+        <label>عرض مهام
+            <select name="class" onchange="this.form.submit()">
+                <option value="">كل الشعب</option>
+                @foreach (var room in rooms)
+                {
+                    <option value="@room.Id" selected="@(room.Id == ClassId)">@room.Label</option>
+                }
+            </select>
+        </label>
+        <button type="submit" class="primary">عرض</button>
+    </form>
+}
+
+<form method="post" @formname="rows" @onsubmit="DeleteAsync">
+    <AntiforgeryToken />
+    <table class="list">
+        <thead><tr><th>التسليم</th><th>النوع</th><th>الشعبة</th><th>المادة</th><th>المهمة</th><th>أُعطيت في</th><th></th></tr></thead>
+        <tbody>
+            @foreach (var row in rows)
+            {
+                <tr>
+                    <td>@row.DueOn.Show()</td>
+                    <td><span class="badge">@row.Kind.Name()</span></td>
+                    <td>@row.Class</td><td>@row.Subject</td>
+                    <td><strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
+                    <td>@row.AssignedOn.Show()</td>
+                    <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه المهمة؟')">حذف</button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</form>
+@if (rows.Count == 0)
+{
+    <p class="muted">لا توجد مهام بعد.</p>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "class")] private Guid? ClassId { get; set; }
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-assignment")] private NewAssignment? PostedInput { get; set; }
+    private NewAssignment Input => PostedInput ??= new() { AssignedOn = Ui.Today, DueOn = Ui.Today.AddDays(1) };
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+
+    private List<Option> rooms = [];
+    private List<Option> links = [];
+    private List<Row> rows = [];
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        rooms = await Db.CurrentClassesAsync();
+        links = await Db.ClassSubjects.Where(l => l.ClassRoom!.AcademicYear!.IsCurrent)
+            .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name).ThenBy(l => l.Subject!.Name)
+            .Select(l => new Option(l.Id, l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name + " · " + l.Subject!.Name))
+            .ToListAsync();
+        rows = await Db.Assignments
+            .Where(a => a.ClassSubject!.ClassRoom!.AcademicYear!.IsCurrent && (ClassId == null || a.ClassSubject.ClassRoomId == ClassId))
+            .OrderByDescending(a => a.DueOn).ThenByDescending(a => a.CreatedAt).Take(200)
+            .Select(a => new Row(a.Id, a.Kind, a.Title, a.Details, a.AssignedOn, a.DueOn,
+                a.ClassSubject!.ClassRoom!.GradeLevel!.Name + " - " + a.ClassSubject.ClassRoom.Name, a.ClassSubject.Subject!.Name))
+            .ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        // The class and subject come from the browser: accept them only if they are this school's.
+        if (string.IsNullOrWhiteSpace(Input.Title) || links.All(l => l.Id != Input.ClassSubjectId)
+            || Input.AssignedOn is null || Input.DueOn is null || Input.Kind is < 0 or > 1)
+        {
+            error = "اختر الشعبة والمادة واكتب العنوان والتاريخين.";
+            return;
+        }
+        if (Input.DueOn < Input.AssignedOn)
+        {
+            error = "موعد التسليم لا يكون قبل يوم إعطاء المهمة.";
+            return;
+        }
+        Db.Assignments.Add(new Assignment
+        {
+            ClassSubjectId = Input.ClassSubjectId, Kind = (AssignmentKind)Input.Kind, Title = Input.Title.Trim(),
+            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
+            AssignedOn = Input.AssignedOn.Value, DueOn = Input.DueOn.Value,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/assignments");
+    }
+
+    private async Task DeleteAsync()
+    {
+        Db.Assignments.RemoveRange(await Db.Assignments.Where(a => a.Id == DeleteId).ToListAsync());
+        if (!await Db.TrySaveAsync())
+        {
+            error = "لا يمكن حذف المهمة لأن لها نتائج مسجلة للطلاب.";
+            return;
+        }
+        Navigation.NavigateTo("/assignments");
+    }
+
+    private sealed record Row(Guid Id, AssignmentKind Kind, string Title, string? Details, DateOnly AssignedOn, DateOnly DueOn, string Class, string Subject);
+
+    private sealed class NewAssignment
+    {
+        public Guid ClassSubjectId { get; set; }
+        public int Kind { get; set; }
+        public string? Title { get; set; }
+        public string? Details { get; set; }
+        public DateOnly? AssignedOn { get; set; }
+        public DateOnly? DueOn { get; set; }
+    }
+}
