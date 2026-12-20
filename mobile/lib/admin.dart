@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'shared.dart';
 import 'shell.dart';
 import 'teacher.dart';
+import 'timetable.dart';
 import 'ui.dart';
 
 /// The headmistress's screens: the school at a glance, how each teacher's work
@@ -172,16 +173,7 @@ class TeacherDetail extends StatelessWidget {
                   trailing: Pill('${exam['marked']} من ${exam['students']}', color: exam['marked'] == 0 ? amber : brand),
                 ),
               const SectionTitle('جدول الحصص'),
-              if (lessons.isEmpty) const EmptyView('لا حصص في الجدول بعد.', icon: Icons.calendar_month_rounded),
-              for (final day in const [6, 0, 1, 2, 3, 4, 5])
-                if (lessons.any((l) => l['day'] == day)) ...[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
-                    child: Text(weekdayName(day), style: TextStyle(color: Colors.blueGrey.shade700, fontWeight: FontWeight.w700)),
-                  ),
-                  for (final lesson in lessons.where((l) => l['day'] == day).toList()..sort((a, b) => (a['period'] as int).compareTo(b['period'] as int)))
-                    LessonCard(lesson),
-                ],
+              TimetableGrid(lessons),
             ],
           );
         },

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin.dart';
 import 'api.dart';
+import 'inbox.dart';
 import 'login.dart';
 import 'parent.dart';
 import 'shell.dart';
@@ -12,17 +13,24 @@ import 'ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(GhirasApp(session: Session(Api(), await SharedPreferences.getInstance())));
+  final prefs = await SharedPreferences.getInstance();
+  final session = Session(Api(), prefs);
+  runApp(GhirasApp(session: session, inbox: Inbox(session, prefs, platformAlerts())));
 }
 
 class GhirasApp extends StatelessWidget {
-  const GhirasApp({super.key, required this.session});
+  const GhirasApp({super.key, required this.session, this.inbox});
   final Session session;
+
+  /// What the user has been told; without it the app has no bell.
+  final Inbox? inbox;
 
   @override
   Widget build(BuildContext context) => SessionScope(
         session: session,
-        child: ListenableBuilder(
+        child: InboxScope(
+          inbox: inbox,
+          child: ListenableBuilder(
           listenable: session,
           builder: (context, _) => MaterialApp(
             // Signing in or out starts from a clean first screen, whatever was open.
@@ -35,6 +43,7 @@ class GhirasApp extends StatelessWidget {
             theme: _theme(),
             home: _home(),
           ),
+        ),
         ),
       );
 

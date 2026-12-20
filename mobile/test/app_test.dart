@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghiras/api.dart';
+import 'package:ghiras/inbox.dart';
 import 'package:ghiras/main.dart';
+import 'package:ghiras/timetable.dart';
 import 'package:ghiras/ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -39,10 +41,12 @@ class PretendServer {
   PretendServer(this.role);
   final String role;
   final sent = <String, dynamic>{};
+  final calls = <String>[];
 
   late final client = MockClient((request) async {
     final path = request.url.path.replaceFirst('/api', '');
     final key = '${request.method} $path';
+    calls.add(key);
     if (request.body.isNotEmpty) sent[key] = jsonDecode(request.body);
     final answer = _answer(key, request);
     if (answer == null) return http.Response('', 404);
@@ -61,7 +65,7 @@ class PretendServer {
               }
             : null,
         'GET /teacher/timetable' => [
-            {'day': todayWeekday, 'period': 2, 'class': 'الصف الأول - أ', 'subject': 'الرياضيات'},
+            {'day': todayWeekday, 'period': 2, 'class': 'الصف الأول - أ', 'subject': 'الرياضيات', 'color': '#3B77B5'},
             {'day': todayWeekday, 'period': 1, 'class': 'الصف الأول - ب', 'subject': 'الرياضيات'},
             {'day': (todayWeekday + 1) % 7, 'period': 4, 'class': 'الصف الأول - أ', 'subject': 'الرياضيات'},
           ],
@@ -70,6 +74,7 @@ class PretendServer {
           ],
         'GET /meetings' => [
             {'id': 'meeting-1', 'day': day(1), 'at': '10:30:00', 'topic': 'خطة الشهر', 'notes': null, 'teacher': 'منى سالم', 'requestedByTeacher': true, 'confirmed': false},
+            {'id': 'meeting-2', 'day': day(2), 'at': '10:30:00', 'topic': 'اجتماع الهيئة', 'notes': null, 'teacher': null, 'requestedByTeacher': false, 'confirmed': true},
           ],
         'GET /teacher/subjects' => subjects,
         'GET /teacher/assignments' => [
@@ -133,6 +138,14 @@ class PretendServer {
             ],
           },
         'POST /meetings/meeting-1/confirm' => {},
+        'GET /notifications' => {
+            'unread': 1,
+            'items': [
+              {'id': 'n-2', 'kind': 2, 'sourceId': 'meeting-2', 'title': 'اجتماع مع الإدارة: اجتماع الهيئة', 'body': 'الساعة 10:30', 'createdAt': DateTime.now().toUtc().toIso8601String(), 'read': false},
+              {'id': 'n-1', 'kind': 0, 'sourceId': 'notice-1', 'title': 'إعلان قديم', 'body': 'قُرئ من قبل', 'createdAt': DateTime.now().toUtc().toIso8601String(), 'read': true},
+            ],
+          },
+        'POST /notifications/read' => {},
         'GET /guardian/children' => [
             {
               'id': 'student-1',
@@ -179,6 +192,22 @@ class PretendServer {
           },
         _ => null,
       };
+}
+
+/// Stands in for the phone: remembers what it was asked to show, set and cancel.
+class FakeAlerts implements Alerts {
+  final shown = <String>[];
+  final scheduled = <int, (DateTime, String)>{};
+  final cancelled = <int>[];
+
+  @override
+  Future<void> start() async {}
+  @override
+  Future<void> show(int id, String title, String? body) async => shown.add(title);
+  @override
+  Future<void> schedule(int id, DateTime at, String title, String? body) async => scheduled[id] = (at, title);
+  @override
+  Future<void> cancel(int id) async => cancelled.add(id);
 }
 
 /// Starts the app on a phone-sized screen and signs in through the sign-in screen.
@@ -293,7 +322,22 @@ void main() {
     await openTab(tester, 'المزيد');
     await tester.tap(find.text('جدول الأسبوع'));
     await tester.pumpAndSettle();
-    expect(find.text('الحصة 4'), findsOneWidget);
+    // A table: the days across the top, the periods down the side, each lesson where they meet.
+    final grid = find.byType(TimetableGrid);
+    Finder inGrid(String text) => find.descendant(of: grid, matching: find.text(text));
+    for (final day in ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس']) {
+      expect(inGrid(day), findsOneWidget);
+    }
+    expect(tester.getCenter(inGrid('الأحد')).dy, tester.getCenter(inGrid('الخميس')).dy);
+    expect(tester.getCenter(inGrid('1')).dy, lessThan(tester.getCenter(inGrid('7')).dy));
+    expect(tester.getCenter(inGrid('1')).dx, tester.getCenter(inGrid('7')).dx);
+    expect(inGrid('الرياضيات'), findsNWidgets(3));
+    // The lesson in period 4 sits in the row of period 4, under tomorrow's day.
+    const names = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    final fourth = inGrid('الرياضيات').evaluate().map((e) => tester.getCenter(find.byWidget(e.widget))).firstWhere(
+          (at) => (at.dx - tester.getCenter(inGrid(names[(todayWeekday + 1) % 7])).dx).abs() < 2,
+        );
+    expect((fourth.dy - tester.getCenter(inGrid('4')).dy).abs(), lessThan(20));
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     await tester.tap(find.text('اجتماعاتي مع الإدارة'));
@@ -365,5 +409,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('كيف كان أسبوع كريم؟'), findsOneWidget);
     expect(find.text('لم يُقيَّم بعد'), findsOneWidget);
+  });
+
+  testWidgets('what is new rings once on the phone, a coming meeting is set to remind half an hour before', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final server = PretendServer('Teacher');
+    final session = Session(Api(client: server.client), prefs);
+    final alerts = FakeAlerts();
+    final inbox = Inbox(session, prefs, alerts, pollEvery: null);
+    await tester.pumpWidget(GhirasApp(session: session, inbox: inbox));
+    expect(server.calls, isNot(contains('GET /notifications')));
+
+    await tester.enterText(find.byType(TextField).at(0), 'someone@example.com');
+    await tester.enterText(find.byType(TextField).at(1), 'right-password');
+    await tester.tap(find.text('دخول'));
+    await tester.pumpAndSettle();
+
+    // Signing in asks at once: the unread one rings, the one read before does not; asking again does not ring again.
+    expect(alerts.shown, ['اجتماع مع الإدارة: اجتماع الهيئة']);
+    await inbox.refresh();
+    await tester.pump();
+    expect(alerts.shown, hasLength(1));
+    expect(find.descendant(of: find.byType(Badge), matching: find.text('1')), findsOneWidget);
+
+    // The confirmed meeting with an hour is set to remind half an hour before; the unconfirmed one is not.
+    final at = DateTime.now().add(const Duration(days: 2));
+    expect(alerts.scheduled.values.single, (DateTime(at.year, at.month, at.day, 10, 0), 'بعد نصف ساعة: اجتماع الهيئة'));
+
+    // The list: both, the new one marked, and the server told they were seen.
+    await tester.tap(find.byTooltip('الإشعارات'));
+    await tester.pumpAndSettle();
+    expect(find.text('اجتماع مع الإدارة: اجتماع الهيئة'), findsOneWidget);
+    expect(find.text('إعلان قديم'), findsOneWidget);
+    expect(find.text('جديد'), findsOneWidget);
+    expect(server.calls, contains('POST /notifications/read'));
+    expect(find.byType(Badge), findsNothing);
+
+    // Signing out takes the reminder off the phone.
+    session.signOut();
+    await tester.pumpAndSettle();
+    expect(alerts.cancelled, alerts.scheduled.keys);
+    expect(find.text('دخول'), findsOneWidget);
+    inbox.dispose();
   });
 }

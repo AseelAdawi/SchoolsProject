@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'inbox.dart';
 import 'ui.dart';
 
 /// One destination in the bar at the bottom.
@@ -40,7 +41,7 @@ class _ShellState extends State<Shell> {
             Expanded(child: Text(tab.title, overflow: TextOverflow.ellipsis)),
           ],
         ),
-        actions: const [AccountButton(), SizedBox(width: 8)],
+        actions: const [BellButton(), AccountButton(), SizedBox(width: 8)],
       ),
       body: Column(
         children: [

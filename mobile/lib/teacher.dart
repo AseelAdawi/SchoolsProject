@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'shared.dart';
 import 'shell.dart';
+import 'timetable.dart';
 import 'ui.dart';
 
 /// The teacher's screens: today, tasks, marks, the week's evaluation, and more.
@@ -106,7 +107,7 @@ class LessonCard extends StatelessWidget {
                 width: 46,
                 height: 46,
                 alignment: Alignment.center,
-                decoration: BoxDecoration(color: brand, borderRadius: BorderRadius.circular(15)),
+                decoration: BoxDecoration(color: subjectColor(lesson), borderRadius: BorderRadius.circular(15)),
                 child: Text('${lesson['period']}', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
               ),
               const SizedBox(width: 12),
@@ -126,27 +127,13 @@ class LessonCard extends StatelessWidget {
       );
 }
 
-/// A teacher's lessons through the week, day by day.
+/// A teacher's lessons through the week, as a table of days and periods.
 class WeekTimetable extends StatelessWidget {
   const WeekTimetable(this.lessons, {super.key});
   final List<Json> lessons;
 
   @override
-  Widget build(BuildContext context) {
-    // The school week in order: Saturday, then Sunday to Friday.
-    const order = [6, 0, 1, 2, 3, 4, 5];
-    return PageList(
-      children: [
-        if (lessons.isEmpty) const EmptyView('لا حصص في الجدول بعد.', icon: Icons.calendar_month_rounded),
-        for (final day in order)
-          if (lessons.any((l) => l['day'] == day)) ...[
-            SectionTitle(weekdayName(day), trailing: day == weekdayOf(today()) ? const Pill('اليوم') : null),
-            for (final lesson in lessons.where((l) => l['day'] == day).toList()..sort((a, b) => (a['period'] as int).compareTo(b['period'] as int)))
-              LessonCard(lesson),
-          ],
-      ],
-    );
-  }
+  Widget build(BuildContext context) => PageList(children: [TimetableGrid(lessons)]);
 }
 
 class _TasksTab extends StatelessWidget {
