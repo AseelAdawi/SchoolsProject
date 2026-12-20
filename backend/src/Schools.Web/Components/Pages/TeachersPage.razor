@@ -5,61 +5,111 @@
 @inject NavigationManager Navigation
 
 <PageTitle>المعلمون</PageTitle>
-<h1>المعلمون</h1>
+<header class="titled">
+    <h1>المعلمون</h1>
+    <button type="button" class="primary" onclick="openForm('new-teacher', null)">إضافة معلم</button>
+</header>
 
-@if (error is not null)
+@if (error is not null && open is null)
 {
     <p class="error" role="alert">@error</p>
 }
 
-<div class="columns">
-    <form class="card form" method="post" @formname="add-teacher" @onsubmit="AddAsync">
-        <AntiforgeryToken />
-        <h2>إضافة معلم</h2>
-        <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" /></label>
-        <label>الهاتف <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
-        <label>التخصص <input name="Input.Specialty" value="@Input.Specialty" maxlength="80" /></label>
-        <label>الراتب الأساسي الشهري <input name="Input.BaseSalary" value="@Input.BaseSalary" type="number" min="0" step="0.01" dir="ltr" /></label>
-        <button type="submit" class="primary">إضافة</button>
-    </form>
-
-    @if (teachers.Any(t => t.Email == null))
-    {
-        <form class="card form" method="post" @formname="add-account" @onsubmit="AddAccountAsync">
-            <AntiforgeryToken />
-            <h2>حساب دخول للتطبيق</h2>
-            <p class="muted">يدخل به المعلم إلى تطبيق غِراس ليرى حصصه ويكتب المهام ويدخل العلامات.</p>
-            <label>المعلم
-                <select name="Account.TeacherId" required>
-                    @foreach (var teacher in teachers.Where(t => t.Email == null))
+@if (teachers.Count > 0)
+{
+    <section class="card free-now">
+        <header class="titled">
+            <h2>من المتفرغ؟</h2>
+            <form class="pick inline" method="get">
+                <label>اليوم
+                    <select name="day" onchange="this.form.submit()">
+                        @foreach (var option in Ui.SchoolDays.Append(DayOfWeek.Friday))
+                        {
+                            <option value="@((int)option)" selected="@(option == day)">@option.Name()</option>
+                        }
+                    </select>
+                </label>
+                <label>الحصة
+                    <select name="period" onchange="this.form.submit()">
+                        @for (var p = 1; p <= periods; p++)
+                        {
+                            <option value="@p" selected="@(p == period)">الحصة @p</option>
+                        }
+                    </select>
+                </label>
+                <a class="button-link" href="teachers">الآن</a>
+            </form>
+        </header>
+        <p class="muted">
+            @if (isNow)
+            {
+                <span>الآن @day.Name()، <strong>الحصة @period</strong> (@PeriodStart(period).ToString("HH:mm") - @PeriodStart(period + 1).ToString("HH:mm")).</span>
+            }
+            else if (Day is null && Period is null)
+            {
+                <span>الدوام ليس قائماً الآن، فهذه @day.Name() الحصة @period.</span>
+            }
+            else
+            {
+                <span>@day.Name()، الحصة @period (@PeriodStart(period).ToString("HH:mm") - @PeriodStart(period + 1).ToString("HH:mm")).</span>
+            }
+            الدوام يبدأ @(school!.DayStartsAt.ToString("HH:mm")) والحصة @(school.PeriodMinutes) دقيقة.
+            <button type="button" class="link dark" onclick="document.getElementById('times').showModal()">تعديل</button>
+        </p>
+        <div class="free-columns">
+            <div>
+                <h3><span class="badge ok">@free.Count</span> بلا حصة</h3>
+                <div class="chips">
+                    @foreach (var teacher in free)
                     {
-                        <option value="@teacher.Id" selected="@(teacher.Id == Account.TeacherId)">@teacher.FullName</option>
+                        <span class="chip free">@teacher</span>
                     }
-                </select>
-            </label>
-            <label>البريد الإلكتروني <input name="Account.Email" value="@Account.Email" type="email" required maxlength="120" dir="ltr" autocomplete="off" /></label>
-            <label>كلمة المرور (8 أحرف على الأقل، فيها حرف صغير ورقم) <input name="Account.Password" type="password" required minlength="8" dir="ltr" autocomplete="new-password" /></label>
-            <button type="submit" class="primary">إنشاء الحساب</button>
-        </form>
-    }
-</div>
+                </div>
+                @if (free.Count == 0)
+                {
+                    <p class="muted">كل المعلمين في حصص.</p>
+                }
+            </div>
+            <div>
+                <h3><span class="badge">@busy.Count</span> في حصة</h3>
+                @foreach (var lesson in busy)
+                {
+                    <div class="busy" style="--c: @lesson.Color"><strong>@lesson.Teacher</strong> <span>@lesson.Class · @lesson.Subject</span></div>
+                }
+                @if (busy.Count == 0)
+                {
+                    <p class="muted">لا حصص في هذا الوقت.</p>
+                }
+            </div>
+        </div>
+    </section>
+}
 
 <table class="list">
-    <thead><tr><th>الاسم</th><th>التخصص</th><th>الهاتف</th><th>الراتب الأساسي</th><th>حساب التطبيق</th></tr></thead>
+    <thead><tr><th>الاسم</th><th>التخصص</th><th>الحصص في الأسبوع</th><th>الصفوف التي يدرّسها</th><th>الهاتف</th><th>الراتب الأساسي</th><th>حساب التطبيق</th><th></th></tr></thead>
     <tbody>
         @foreach (var teacher in teachers)
         {
             <tr>
-                <td>@teacher.FullName</td><td>@teacher.Specialty</td><td dir="ltr">@teacher.Phone</td><td>@teacher.BaseSalary.Money()</td>
+                <td><strong>@teacher.FullName</strong></td>
+                <td>@teacher.Specialty</td>
+                <td><span class="badge @(teacher.Periods == 0 ? "warn" : "ok")">@teacher.Periods حصة</span></td>
+                <td>@(teacher.Classes.Length == 0 ? "لا شيء بعد" : teacher.Classes)</td>
+                <td dir="ltr">@teacher.Phone</td>
+                <td>@teacher.BaseSalary.Money()</td>
                 <td>
                     @if (teacher.Email is null)
                     {
-                        <span class="badge">لا يوجد</span>
+                        <button type="button" class="small" data-teacher="@teacher.Id" onclick="openAccount(this)">إنشاء حساب</button>
                     }
                     else
                     {
                         <span dir="ltr">@teacher.Email</span>
                     }
+                </td>
+                <td class="actions">
+                    <button type="button" class="small" onclick="openForm('new-teacher', this)"
+                            data-edit="@(Ui.Edit(("Input.Id", teacher.Id), ("Input.FullName", teacher.FullName), ("Input.Specialty", teacher.Specialty), ("Input.Phone", teacher.Phone), ("Input.BaseSalary", teacher.BaseSalary)))">تعديل</button>
                 </td>
             </tr>
         }
@@ -67,83 +117,245 @@
 </table>
 @if (teachers.Count == 0)
 {
-    <p class="muted">لا يوجد معلمون بعد.</p>
+    <p class="card muted">لا يوجد معلمون بعد. أضف أول معلم من زر «إضافة معلم».</p>
+}
+
+<dialog id="new-teacher" class="modal" open="@(open == "teacher")">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="add-teacher" @onsubmit="AddAsync">
+        <AntiforgeryToken />
+        <h2 data-add="معلم جديد" data-edit="تعديل بيانات المعلم">@(Input.Id is null ? "معلم جديد" : "تعديل بيانات المعلم")</h2>
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        @if (error is not null && open == "teacher")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" autofocus /></label>
+        <label>التخصص <input name="Input.Specialty" value="@Input.Specialty" maxlength="80" placeholder="لغة عربية" /></label>
+        <label>الهاتف <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
+        <label>الراتب الأساسي الشهري <input name="Input.BaseSalary" value="@Input.BaseSalary.Field()" type="number" min="0" step="0.01" dir="ltr" /></label>
+        <div class="new-only form">
+        <p class="muted">حساب التطبيق اختياري الآن؛ يمكن إنشاؤه لاحقاً من الجدول.</p>
+        <label>البريد الإلكتروني للتطبيق <input name="Input.Email" value="@Input.Email" type="email" maxlength="120" dir="ltr" autocomplete="off" /></label>
+        <label>كلمة المرور (8 أحرف على الأقل، فيها حرف صغير ورقم) <input name="Input.Password" type="password" minlength="8" dir="ltr" autocomplete="new-password" /></label>
+        </div>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="teachers" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="new-account" class="modal" open="@(open == "account")">
+    <form class="form" method="post" @formname="add-account" @onsubmit="AddAccountAsync">
+        <AntiforgeryToken />
+        <h2>حساب دخول للتطبيق</h2>
+        <p class="muted">يدخل به المعلم إلى تطبيق غِراس ليرى حصصه ويكتب المهام ويدخل العلامات.</p>
+        @if (error is not null && open == "account")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>المعلم
+            <select name="Account.TeacherId" required>
+                @foreach (var teacher in teachers.Where(t => t.Email == null))
+                {
+                    <option value="@teacher.Id" selected="@(teacher.Id == Account.TeacherId)">@teacher.FullName</option>
+                }
+            </select>
+        </label>
+        <label>البريد الإلكتروني <input name="Account.Email" value="@Account.Email" type="email" required maxlength="120" dir="ltr" autocomplete="off" /></label>
+        <label>كلمة المرور (8 أحرف على الأقل، فيها حرف صغير ورقم) <input name="Account.Password" type="password" required minlength="8" dir="ltr" autocomplete="new-password" /></label>
+        <div class="buttons">
+            <button type="submit" class="primary">إنشاء الحساب</button>
+            <a class="cancel" href="teachers" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+@if (school is not null)
+{
+    <dialog id="times" class="modal" open="@(open == "times")">
+        <form class="form" method="post" @formname="times" @onsubmit="SaveTimesAsync">
+            <AntiforgeryToken />
+            <h2>أوقات الحصص</h2>
+            <p class="muted">منها تُعرف الحصة الحالية. الاستراحات غير محسوبة: الحصص متتالية من بداية الدوام.</p>
+            @if (error is not null && open == "times")
+            {
+                <p class="error" role="alert">@error</p>
+            }
+            <label>بداية الحصة الأولى <input name="Times.StartsAt" value="@((Times.StartsAt ?? school.DayStartsAt).ToString("HH:mm"))" type="time" required dir="ltr" /></label>
+            <label>مدة الحصة بالدقائق <input name="Times.Minutes" value="@(Times.Minutes ?? school.PeriodMinutes)" type="number" min="20" max="120" required dir="ltr" /></label>
+            <div class="buttons">
+                <button type="submit" class="primary">حفظ</button>
+                <a class="cancel" href="teachers" onclick="return closeModal(this)">إلغاء</a>
+            </div>
+        </form>
+    </dialog>
 }
 
 @code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    /// <summary>The day (0 Sunday to 6 Saturday) and period to look at; without them, now.</summary>
+    [SupplyParameterFromQuery(Name = "day")] private int? Day { get; set; }
+    [SupplyParameterFromQuery(Name = "period")] private int? Period { get; set; }
     [SupplyParameterFromForm(Name = "Input", FormName = "add-teacher")] private NewTeacher? PostedInput { get; set; }
     private NewTeacher Input => PostedInput ??= new();
     [SupplyParameterFromForm(Name = "Account", FormName = "add-account")] private NewAccount? PostedAccount { get; set; }
     private NewAccount Account => PostedAccount ??= new();
-    private List<Row> teachers = [];
-    private string? error;
+    [SupplyParameterFromForm(Name = "Times", FormName = "times")] private NewTimes? PostedTimes { get; set; }
+    private NewTimes Times => PostedTimes ??= new();
 
-    protected override async Task OnInitializedAsync() =>
-        teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName)
-            .Select(t => new Row(t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary,
-                Db.Users.Where(u => u.Id == t.UserId).Select(u => u.Email).FirstOrDefault()))
-            .ToListAsync();
+    private School? school;
+    private List<Row> teachers = [];
+    private List<string> free = [];
+    private List<Lesson> busy = [];
+    private DayOfWeek day;
+    private int period, periods;
+    /// <summary>True when the day and period shown are the ones going on right now.</summary>
+    private bool isNow;
+    private string? error;
+    /// <summary>The window to show again when what was entered in it is refused.</summary>
+    private string? open;
+
+    private TimeOnly PeriodStart(int number) => school!.DayStartsAt.AddMinutes((number - 1) * school.PeriodMinutes);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var schoolId = Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!);
+        school = await Db.Schools.SingleAsync(s => s.Id == schoolId);
+
+        var slots = await Db.TimetableSlots.Where(s => s.ClassRoom!.AcademicYear!.IsCurrent && s.ClassSubject!.TeacherId != null)
+            .Select(s => new
+            {
+                s.Day, s.Period, TeacherId = s.ClassSubject!.TeacherId!.Value,
+                Class = s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name, Subject = s.ClassSubject.Subject!.Name,
+                s.ClassSubject.SubjectId, s.ClassSubject.Subject.ColorIndex,
+            }).ToListAsync();
+        var taught = await Db.ClassSubjects.Where(l => l.TeacherId != null && l.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(l => new { TeacherId = l.TeacherId!.Value, Grade = l.ClassRoom!.GradeLevel!.Name, l.ClassRoom.GradeLevel.Order, Section = l.ClassRoom.Name })
+            .Distinct().ToListAsync();
+
+        teachers = (await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName)
+                .Select(t => new { t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary, Email = Db.Users.Where(u => u.Id == t.UserId).Select(u => u.Email).FirstOrDefault() })
+                .ToListAsync())
+            .Select(t => new Row(t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary, t.Email,
+                slots.Count(s => s.TeacherId == t.Id),
+                // "الصف الأول (أ، ب)، الصف الثالث (أ)"
+                string.Join("، ", taught.Where(c => c.TeacherId == t.Id).GroupBy(c => (c.Order, c.Grade)).OrderBy(g => g.Key.Order)
+                    .Select(g => $"{g.Key.Grade} ({string.Join("، ", g.Select(c => c.Section).Order())})"))))
+            .ToList();
+
+        // The period going on now, from when the school day starts and how long a lesson is.
+        periods = Math.Max(7, slots.Count == 0 ? 0 : slots.Max(s => s.Period));
+        var now = DateTime.Now;
+        var minutes = (now.TimeOfDay - school.DayStartsAt.ToTimeSpan()).TotalMinutes;
+        var current = minutes < 0 ? 0 : (int)(minutes / school.PeriodMinutes) + 1;
+        // The school day is over after the last period any class has a lesson in.
+        var lastLesson = slots.Count == 0 ? periods : slots.Max(s => s.Period);
+        var inSchool = current >= 1 && current <= lastLesson && now.DayOfWeek != DayOfWeek.Friday;
+        day = Day is >= 0 and <= 6 ? (DayOfWeek)Day.Value : now.DayOfWeek;
+        period = Period is >= 1 && Period <= periods ? Period.Value : inSchool ? current : 1;
+        isNow = inSchool && day == now.DayOfWeek && period == current;
+
+        var atThatTime = slots.Where(s => s.Day == day && s.Period == period).ToList();
+        busy = atThatTime.Select(s => new Lesson(teachers.FirstOrDefault(t => t.Id == s.TeacherId)?.FullName ?? "", s.Class, s.Subject, Ui.SubjectColor(s.SubjectId, s.ColorIndex)))
+            .Where(l => l.Teacher.Length > 0).OrderBy(l => l.Teacher).ToList();
+        free = teachers.Where(t => atThatTime.All(s => s.TeacherId != t.Id)).Select(t => t.FullName).ToList();
+    }
 
     private async Task AddAsync()
     {
-        if (string.IsNullOrWhiteSpace(Input.FullName))
+        open = "teacher";
+        var email = string.IsNullOrWhiteSpace(Input.Email) ? null : Input.Email.Trim();
+        if (string.IsNullOrWhiteSpace(Input.FullName)) { error = "اكتب اسم المعلم."; return; }
+        if (Input.BaseSalary < 0) { error = "الراتب لا يكون سالباً."; return; }
+        if (Input.Id is { } id)
         {
-            error = "اكتب اسم المعلم.";
+            var existing = await Db.Teachers.SingleOrDefaultAsync(t => t.Id == id);
+            if (existing is null) { error = "هذا المعلم غير موجود."; return; }
+            (existing.FullName, existing.Phone, existing.Specialty, existing.BaseSalary) = (Input.FullName.Trim(), Input.Phone?.Trim(), Input.Specialty?.Trim(), Input.BaseSalary ?? 0);
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo("/teachers");
             return;
         }
-        if (Input.BaseSalary < 0)
+        if (email is not null && await Users.FindByEmailAsync(email) is not null) { error = "هذا البريد الإلكتروني مستخدم من قبل."; return; }
+
+        // The teacher and, when asked for, their account are created together or not at all.
+        await using var transaction = await Db.Database.BeginTransactionAsync();
+        var teacher = new Teacher
         {
-            error = "الراتب لا يكون سالباً.";
-            return;
-        }
-        Db.Teachers.Add(new Teacher
-        {
-            FullName = Input.FullName.Trim(), Phone = Input.Phone?.Trim(), Specialty = Input.Specialty?.Trim(),
-            BaseSalary = Input.BaseSalary ?? 0,
-        });
+            FullName = Input.FullName.Trim(), Phone = Input.Phone?.Trim(), Specialty = Input.Specialty?.Trim(), BaseSalary = Input.BaseSalary ?? 0,
+        };
+        Db.Teachers.Add(teacher);
         await Db.SaveChangesAsync();
+        if (email is not null && !await CreateAccountAsync(teacher, email, Input.Password))
+        {
+            await transaction.RollbackAsync();
+            return;
+        }
+        await transaction.CommitAsync();
         Navigation.NavigateTo("/teachers");
     }
 
     private async Task AddAccountAsync()
     {
+        open = "account";
         var email = Account.Email?.Trim();
         var teacher = await Db.Teachers.SingleOrDefaultAsync(t => t.Id == Account.TeacherId && t.UserId == null);
-        if (teacher is null || string.IsNullOrEmpty(email))
-        {
-            error = "اختر المعلم واكتب بريده الإلكتروني.";
-            return;
-        }
-        if (await Users.FindByEmailAsync(email) is not null)
-        {
-            error = "هذا البريد الإلكتروني مستخدم من قبل.";
-            return;
-        }
-        // The account and its link to the teacher are created together or not at all.
+        if (teacher is null || string.IsNullOrEmpty(email)) { error = "اختر المعلم واكتب بريده الإلكتروني."; return; }
+        if (await Users.FindByEmailAsync(email) is not null) { error = "هذا البريد الإلكتروني مستخدم من قبل."; return; }
         await using var transaction = await Db.Database.BeginTransactionAsync();
-        var user = new AppUser { UserName = email, Email = email, FullName = teacher.FullName, SchoolId = teacher.SchoolId };
-        if (!(await Users.CreateAsync(user, Account.Password ?? "")).Succeeded)
+        if (!await CreateAccountAsync(teacher, email, Account.Password))
         {
             await transaction.RollbackAsync();
-            error = "تعذر إنشاء الحساب: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
             return;
         }
-        await Users.AddToRoleAsync(user, Roles.Teacher);
-        teacher.UserId = user.Id;
-        await Db.SaveChangesAsync();
         await transaction.CommitAsync();
         Navigation.NavigateTo("/teachers");
     }
 
-    private sealed record Row(Guid Id, string FullName, string? Specialty, string? Phone, decimal BaseSalary, string? Email);
+    /// <summary>Creates the sign-in account of a teacher and links it; false, with the reason in <c>error</c>, when the password is refused.</summary>
+    private async Task<bool> CreateAccountAsync(Teacher teacher, string email, string? password)
+    {
+        var user = new AppUser { UserName = email, Email = email, FullName = teacher.FullName, SchoolId = teacher.SchoolId };
+        if (!(await Users.CreateAsync(user, password ?? "")).Succeeded)
+        {
+            error = "تعذر إنشاء الحساب: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
+            return false;
+        }
+        await Users.AddToRoleAsync(user, Roles.Teacher);
+        teacher.UserId = user.Id;
+        await Db.SaveChangesAsync();
+        return true;
+    }
+
+    private async Task SaveTimesAsync()
+    {
+        open = "times";
+        if (Times.StartsAt is not { } startsAt || Times.Minutes is not (>= 20 and <= 120))
+        {
+            error = "اكتب وقت بداية الدوام ومدة الحصة من 20 إلى 120 دقيقة.";
+            return;
+        }
+        (school!.DayStartsAt, school.PeriodMinutes) = (startsAt, Times.Minutes.Value);
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/teachers");
+    }
+
+    private sealed record Row(Guid Id, string FullName, string? Specialty, string? Phone, decimal BaseSalary, string? Email, int Periods, string Classes);
+    private sealed record Lesson(string Teacher, string Class, string Subject, string Color);
 
     private sealed class NewTeacher
     {
+        /// <summary>Empty for a new teacher.</summary>
+        public Guid? Id { get; set; }
         public string? FullName { get; set; }
         public string? Phone { get; set; }
         public string? Specialty { get; set; }
         public decimal? BaseSalary { get; set; }
+        public string? Email { get; set; }
+        public string? Password { get; set; }
     }
 
     private sealed class NewAccount { public Guid TeacherId { get; set; } public string? Email { get; set; } public string? Password { get; set; } }
+    private sealed class NewTimes { public TimeOnly? StartsAt { get; set; } public int? Minutes { get; set; } }
 }

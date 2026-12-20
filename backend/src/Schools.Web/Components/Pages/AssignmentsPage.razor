@@ -4,43 +4,21 @@
 @inject NavigationManager Navigation
 
 <PageTitle>المهام</PageTitle>
-<h1>المهام اليومية والأسبوعية</h1>
+<header class="titled">
+    <h1>المهام اليومية والأسبوعية</h1>
+    @if (links.Count > 0)
+    {
+        <button type="button" class="primary" onclick="openForm('edit', null)">إضافة مهمة</button>
+    }
+</header>
 
 @if (links.Count == 0)
 {
     <p class="card muted">المهمة تُعطى لشعبة في مادة. وزّع المواد على الشعب أولاً من صفحة <a href="subjects">المواد</a>.</p>
 }
-else
+@if (error is not null && !open)
 {
-    <form class="card form" method="post" @formname="add-assignment" @onsubmit="AddAsync">
-        <AntiforgeryToken />
-        <h2>إضافة مهمة</h2>
-        @if (error is not null)
-        {
-            <p class="error" role="alert">@error</p>
-        }
-        <div class="grid">
-            <label>الشعبة والمادة
-                <select name="Input.ClassSubjectId" required>
-                    @foreach (var link in links)
-                    {
-                        <option value="@link.Id" selected="@(link.Id == Input.ClassSubjectId)">@link.Label</option>
-                    }
-                </select>
-            </label>
-            <label>النوع
-                <select name="Input.Kind">
-                    <option value="0" selected="@(Input.Kind == 0)">يومية</option>
-                    <option value="1" selected="@(Input.Kind == 1)">أسبوعية</option>
-                </select>
-            </label>
-            <label>تُعطى في <input name="Input.AssignedOn" value="@Input.AssignedOn.Field()" type="date" required /></label>
-            <label>موعد التسليم <input name="Input.DueOn" value="@Input.DueOn.Field()" type="date" required /></label>
-        </div>
-        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="حل تمارين الصفحة 24" /></label>
-        <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
-        <button type="submit" class="primary">إضافة</button>
-    </form>
+    <p class="error" role="alert">@error</p>
 }
 
 @if (rooms.Count > 1)
@@ -69,10 +47,15 @@ else
                 <tr>
                     <td>@row.DueOn.Show()</td>
                     <td><span class="badge">@row.Kind.Name()</span></td>
-                    <td>@row.Class</td><td>@row.Subject</td>
+                    <td>@row.Class</td><td><span class="dot" style="--c: @row.Color"></span>@row.Subject</td>
                     <td><strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
                     <td>@row.AssignedOn.Show()</td>
-                    <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه المهمة؟')">حذف</button></td>
+                    <td class="actions">
+                        <button type="button" class="small" onclick="openForm('edit', this)"
+                                data-edit="@(Ui.Edit(("Input.Id", row.Id), ("Input.ClassSubjectId", row.ClassSubjectId), ("Input.Kind", row.Kind), ("Input.AssignedOn", row.AssignedOn),
+                                               ("Input.DueOn", row.DueOn), ("Input.Title", row.Title), ("Input.Details", row.Details)))">تعديل</button>
+                        <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه المهمة؟')">حذف</button>
+                    </td>
                 </tr>
             }
         </tbody>
@@ -83,16 +66,53 @@ else
     <p class="muted">لا توجد مهام بعد.</p>
 }
 
+<dialog id="edit" class="modal wide" open="@open">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="save" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة مهمة" data-edit="تعديل المهمة">@(Input.Id is null ? "إضافة مهمة" : "تعديل المهمة")</h2>
+        @if (error is not null && open)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        <div class="grid two">
+            <label>الشعبة والمادة
+                <select name="Input.ClassSubjectId" required>
+                    @foreach (var link in links)
+                    {
+                        <option value="@link.Id" selected="@(link.Id == Input.ClassSubjectId)">@link.Label</option>
+                    }
+                </select>
+            </label>
+            <label>النوع
+                <select name="Input.Kind">
+                    <option value="0" selected="@(Input.Kind == 0)">يومية</option>
+                    <option value="1" selected="@(Input.Kind == 1)">أسبوعية</option>
+                </select>
+            </label>
+            <label>تُعطى في <input name="Input.AssignedOn" value="@Input.AssignedOn.Field()" type="date" required /></label>
+            <label>موعد التسليم <input name="Input.DueOn" value="@Input.DueOn.Field()" type="date" required /></label>
+        </div>
+        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="حل تمارين الصفحة 24" /></label>
+        <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="assignments" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
     [SupplyParameterFromQuery(Name = "class")] private Guid? ClassId { get; set; }
-    [SupplyParameterFromForm(Name = "Input", FormName = "add-assignment")] private NewAssignment? PostedInput { get; set; }
-    private NewAssignment Input => PostedInput ??= new() { AssignedOn = Ui.Today, DueOn = Ui.Today.AddDays(1) };
+    [SupplyParameterFromForm(Name = "Input", FormName = "save")] private Form? PostedInput { get; set; }
+    private Form Input => PostedInput ??= new() { AssignedOn = Ui.Today, DueOn = Ui.Today.AddDays(1) };
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
 
     private List<Option> rooms = [];
     private List<Option> links = [];
     private List<Row> rows = [];
     private string? error;
+    private bool open;
 
     protected override async Task OnInitializedAsync()
     {
@@ -101,16 +121,22 @@ else
             .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name).ThenBy(l => l.Subject!.Name)
             .Select(l => new Option(l.Id, l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name + " · " + l.Subject!.Name))
             .ToListAsync();
-        rows = await Db.Assignments
+        rows = (await Db.Assignments
             .Where(a => a.ClassSubject!.ClassRoom!.AcademicYear!.IsCurrent && (ClassId == null || a.ClassSubject.ClassRoomId == ClassId))
             .OrderByDescending(a => a.DueOn).ThenByDescending(a => a.CreatedAt).Take(200)
-            .Select(a => new Row(a.Id, a.Kind, a.Title, a.Details, a.AssignedOn, a.DueOn,
-                a.ClassSubject!.ClassRoom!.GradeLevel!.Name + " - " + a.ClassSubject.ClassRoom.Name, a.ClassSubject.Subject!.Name))
-            .ToListAsync();
+            .Select(a => new
+            {
+                a.Id, a.ClassSubjectId, a.Kind, a.Title, a.Details, a.AssignedOn, a.DueOn,
+                Class = a.ClassSubject!.ClassRoom!.GradeLevel!.Name + " - " + a.ClassSubject.ClassRoom.Name,
+                Subject = a.ClassSubject.Subject!.Name, a.ClassSubject.SubjectId, a.ClassSubject.Subject.ColorIndex,
+            }).ToListAsync())
+            .Select(a => new Row(a.Id, a.ClassSubjectId, a.Kind, a.Title, a.Details, a.AssignedOn, a.DueOn, a.Class, a.Subject, Ui.SubjectColor(a.SubjectId, a.ColorIndex)))
+            .ToList();
     }
 
-    private async Task AddAsync()
+    private async Task SaveAsync()
     {
+        open = true;
         // The class and subject come from the browser: accept them only if they are this school's.
         if (string.IsNullOrWhiteSpace(Input.Title) || links.All(l => l.Id != Input.ClassSubjectId)
             || Input.AssignedOn is null || Input.DueOn is null || Input.Kind is < 0 or > 1)
@@ -123,12 +149,11 @@ else
             error = "موعد التسليم لا يكون قبل يوم إعطاء المهمة.";
             return;
         }
-        Db.Assignments.Add(new Assignment
-        {
-            ClassSubjectId = Input.ClassSubjectId, Kind = (AssignmentKind)Input.Kind, Title = Input.Title.Trim(),
-            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
-            AssignedOn = Input.AssignedOn.Value, DueOn = Input.DueOn.Value,
-        });
+        var assignment = Input.Id is { } id ? await Db.Assignments.SingleOrDefaultAsync(a => a.Id == id) : null;
+        if (assignment is null) Db.Assignments.Add(assignment = new Assignment { Title = "" });
+        (assignment.ClassSubjectId, assignment.Kind, assignment.Title) = (Input.ClassSubjectId, (AssignmentKind)Input.Kind, Input.Title.Trim());
+        assignment.Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim();
+        (assignment.AssignedOn, assignment.DueOn) = (Input.AssignedOn.Value, Input.DueOn.Value);
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/assignments");
     }
@@ -144,10 +169,11 @@ else
         Navigation.NavigateTo("/assignments");
     }
 
-    private sealed record Row(Guid Id, AssignmentKind Kind, string Title, string? Details, DateOnly AssignedOn, DateOnly DueOn, string Class, string Subject);
+    private sealed record Row(Guid Id, Guid ClassSubjectId, AssignmentKind Kind, string Title, string? Details, DateOnly AssignedOn, DateOnly DueOn, string Class, string Subject, string Color);
 
-    private sealed class NewAssignment
+    private sealed class Form
     {
+        public Guid? Id { get; set; }
         public Guid ClassSubjectId { get; set; }
         public int Kind { get; set; }
         public string? Title { get; set; }

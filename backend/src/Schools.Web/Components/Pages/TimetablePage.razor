@@ -4,7 +4,13 @@
 @inject NavigationManager Navigation
 
 <PageTitle>جدول الحصص</PageTitle>
-<h1>جدول الحصص</h1>
+<header class="titled">
+    <h1>جدول الحصص</h1>
+    @if (links.Count > 0)
+    {
+        <button type="button" class="primary" onclick="openForm('slot', null)">إضافة حصة</button>
+    }
+</header>
 
 @if (rooms.Count == 0)
 {
@@ -24,7 +30,7 @@ else
         <button type="submit" class="primary">عرض</button>
     </form>
 
-    @if (error is not null)
+    @if (error is not null && !open)
     {
         <p class="error" role="alert">@error</p>
     }
@@ -35,10 +41,75 @@ else
     }
     else
     {
-        <form class="card form" method="post" @formname="add-slot" @onsubmit="AddAsync">
+        <p class="muted">اسحب الحصة إلى أي خانة، في اليوم نفسه أو في يوم آخر؛ إن كانت الخانة مشغولة تتبادل الحصتان مكانيهما. اضغط على خانة فارغة لتضيف حصة، وعلى حصة لتعدّلها أو تحذفها.</p>
+    }
+
+    <table class="list timetable" id="timetable">
+        <thead>
+            <tr>
+                <th class="period">الحصة</th>
+                @foreach (var day in days)
+                {
+                    <th>@day.Name()</th>
+                }
+            </tr>
+        </thead>
+        <tbody>
+            @for (var period = 1; period <= periods; period++)
+            {
+                <tr>
+                    <th class="period">@period</th>
+                    @foreach (var day in days)
+                    {
+                        var cell = slots.FirstOrDefault(s => s.Day == day && s.Period == period);
+                        // A cell takes a dropped lesson; pressing it opens the window for that day and period.
+                        <td data-day="@((int)day)" data-period="@period">
+                            @if (cell is not null)
+                            {
+                                <button type="button" class="lesson-card" draggable="true" data-id="@cell.Id" style="--c: @Ui.SubjectColor(cell.SubjectId, cell.ColorIndex)" onclick="openForm('slot', this)"
+                                        data-edit="@(Ui.Edit(("Slot.Id", cell.Id), ("Slot.Day", (int)day), ("Slot.Period", period), ("Slot.ClassSubjectId", cell.ClassSubjectId)))">
+                                    <strong>@cell.Subject</strong>
+                                    <span>@(cell.Teacher ?? "بلا معلم")</span>
+                                </button>
+                            }
+                            else if (links.Count > 0)
+                            {
+                                <button type="button" class="add-lesson" title="إضافة حصة هنا" onclick="openForm('slot', this)"
+                                        data-edit="@(Ui.Edit(("Slot.Day", (int)day), ("Slot.Period", period)))">+</button>
+                            }
+                        </td>
+                    }
+                </tr>
+            }
+        </tbody>
+    </table>
+
+    @* What a drop fills in and sends. *@
+    <form id="move-form" method="post" @formname="move" @onsubmit="MoveAsync" hidden>
+        <AntiforgeryToken />
+        <input type="hidden" name="Move.SlotId" />
+        <input type="hidden" name="Move.Day" />
+        <input type="hidden" name="Move.Period" />
+    </form>
+
+    <dialog id="slot" class="modal" open="@open">
+        <form class="form @(Slot.Id is null ? null : "editing")" method="post" @formname="save-slot" @onsubmit="SaveAsync">
             <AntiforgeryToken />
-            <h2>وضع حصة</h2>
-            <div class="grid">
+            <h2 data-add="إضافة حصة" data-edit="تعديل الحصة">@(Slot.Id is null ? "إضافة حصة" : "تعديل الحصة")</h2>
+            @if (error is not null && open)
+            {
+                <p class="error" role="alert">@error</p>
+            }
+            <input type="hidden" name="Slot.Id" value="@Slot.Id" />
+            <label>المادة
+                <select name="Slot.ClassSubjectId" required>
+                    @foreach (var link in links)
+                    {
+                        <option value="@link.Id" selected="@(link.Id == Slot.ClassSubjectId)">@link.Label</option>
+                    }
+                </select>
+            </label>
+            <div class="grid two">
                 <label>اليوم
                     <select name="Slot.Day" required>
                         @foreach (var day in Ui.SchoolDays)
@@ -47,63 +118,32 @@ else
                         }
                     </select>
                 </label>
-                <label>رقم الحصة <input name="Slot.Period" value="@Slot.Period" type="number" min="1" max="@MaxPeriods" required dir="ltr" /></label>
-                <label>المادة
-                    <select name="Slot.ClassSubjectId" required>
-                        @foreach (var link in links)
+                <label>الحصة
+                    <select name="Slot.Period" required>
+                        @for (var p = 1; p <= MaxPeriods; p++)
                         {
-                            <option value="@link.Id" selected="@(link.Id == Slot.ClassSubjectId)">@link.Label</option>
+                            <option value="@p" selected="@(p == Slot.Period)">الحصة @p</option>
                         }
                     </select>
                 </label>
             </div>
-            <button type="submit" class="primary">حفظ الحصة</button>
+            <div class="buttons">
+                <button type="submit" class="primary" name="Slot.Delete" value="false">حفظ</button>
+                <button type="submit" class="danger edit-only" name="Slot.Delete" value="true" onclick="return confirm('حذف هذه الحصة؟')">حذف الحصة</button>
+                <a class="cancel" href="@Here.TrimStart('/')" onclick="return closeModal(this)">إلغاء</a>
+            </div>
         </form>
-    }
-
-    <form method="post" @formname="rows" @onsubmit="DeleteAsync">
-        <AntiforgeryToken />
-        <table class="list timetable">
-            <thead>
-                <tr>
-                    <th>اليوم</th>
-                    @for (var period = 1; period <= periods; period++)
-                    {
-                        <th>الحصة @period</th>
-                    }
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var day in days)
-                {
-                    <tr>
-                        <th>@day.Name()</th>
-                        @for (var period = 1; period <= periods; period++)
-                        {
-                            var cell = slots.FirstOrDefault(s => s.Day == day && s.Period == period);
-                            <td>
-                                @if (cell is not null)
-                                {
-                                    <strong>@cell.Subject</strong>
-                                    <span class="muted">@cell.Teacher</span>
-                                    <button class="danger" name="DeleteId" value="@cell.Id" title="حذف الحصة" onclick="return confirm('حذف هذه الحصة؟')">×</button>
-                                }
-                            </td>
-                        }
-                    </tr>
-                }
-            </tbody>
-        </table>
-    </form>
+    </dialog>
 }
 
 @code {
     private const int MaxPeriods = 12;
 
     [SupplyParameterFromQuery(Name = "class")] private Guid? ClassId { get; set; }
-    [SupplyParameterFromForm(Name = "Slot", FormName = "add-slot")] private NewSlot? PostedSlot { get; set; }
-    private NewSlot Slot => PostedSlot ??= new();
-    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
+    [SupplyParameterFromForm(Name = "Slot", FormName = "save-slot")] private SlotForm? PostedSlot { get; set; }
+    private SlotForm Slot => PostedSlot ??= new();
+    [SupplyParameterFromForm(Name = "Move", FormName = "move")] private Drop? PostedMove { get; set; }
+    private Drop Move => PostedMove ??= new();
 
     private List<Option> rooms = [];
     private Guid roomId;
@@ -112,6 +152,9 @@ else
     private List<DayOfWeek> days = [];
     private int periods;
     private string? error;
+    private bool open;
+
+    private string Here => "/timetable?class=" + roomId;
 
     protected override async Task OnInitializedAsync()
     {
@@ -122,54 +165,96 @@ else
             .Select(l => new LinkOption(l.Id, l.Subject!.Name + (l.Teacher == null ? "" : " - " + l.Teacher.FullName), l.TeacherId, l.Teacher!.FullName))
             .ToListAsync();
         slots = await Db.TimetableSlots.Where(s => s.ClassRoomId == roomId)
-            .Select(s => new Cell(s.Id, s.Day, s.Period, s.ClassSubject!.Subject!.Name, s.ClassSubject.Teacher!.FullName))
+            .Select(s => new Cell(s.Id, s.Day, s.Period, s.ClassSubjectId, s.ClassSubject!.Subject!.Name, s.ClassSubject.Teacher!.FullName, s.ClassSubject.SubjectId, s.ClassSubject.Subject.ColorIndex))
             .ToListAsync();
         // Sunday to Thursday always; Saturday only for a school that teaches on it.
         days = Ui.SchoolDays.Where(d => d != DayOfWeek.Saturday || slots.Any(s => s.Day == d)).ToList();
-        periods = Math.Max(7, slots.Count == 0 ? 0 : slots.Max(s => s.Period));
+        // One empty row under the last lesson, to drop into or add in.
+        periods = Math.Min(MaxPeriods, Math.Max(7, slots.Count == 0 ? 0 : slots.Max(s => s.Period) + 1));
     }
 
-    private string Here => "/timetable?class=" + roomId;
-
-    private async Task AddAsync()
+    /// <summary>The teacher of a subject is free at a day and period when they have no lesson
+    /// in another class then; otherwise the words to say why not.</summary>
+    private async Task<string?> BusyAsync(Guid classSubjectId, DayOfWeek day, int period)
     {
-        var link = links.FirstOrDefault(l => l.Id == Slot.ClassSubjectId);
-        if (link is null || !Ui.SchoolDays.Contains((DayOfWeek)Slot.Day) || Slot.Period < 1 || Slot.Period > MaxPeriods)
+        var link = links.First(l => l.Id == classSubjectId);
+        if (link.TeacherId is not { } teacherId) return null;
+        var busyIn = await Db.TimetableSlots
+            .Where(s => s.Day == day && s.Period == period && s.ClassRoomId != roomId
+                && s.ClassSubject!.TeacherId == teacherId && s.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(s => s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name).FirstOrDefaultAsync();
+        return busyIn is null ? null : $"لدى {link.Teacher} حصة في {busyIn} يوم {day.Name()} في الحصة {period}.";
+    }
+
+    /// <summary>Puts a lesson at a day and period. One that is already in the table moves there;
+    /// if a lesson is there already, the two change places.</summary>
+    private async Task<bool> PlaceAsync(Guid? slotId, DayOfWeek day, int period, Guid? classSubjectId)
+    {
+        if (!Ui.SchoolDays.Contains(day) || period < 1 || period > MaxPeriods) { error = "اختر اليوم والحصة."; return false; }
+        var all = await Db.TimetableSlots.Where(s => s.ClassRoomId == roomId).ToListAsync();
+        var moving = slotId is null ? null : all.FirstOrDefault(s => s.Id == slotId);
+        if (slotId is not null && moving is null) { error = "هذه الحصة غير موجودة."; return false; }
+        var subject = classSubjectId ?? moving?.ClassSubjectId;
+        if (subject is null || links.All(l => l.Id != subject)) { error = "اختر المادة."; return false; }
+        var there = all.FirstOrDefault(s => s.Day == day && s.Period == period && s != moving);
+
+        if (await BusyAsync(subject.Value, day, period) is { } busy) { error = busy; return false; }
+        if (moving is null)
         {
-            error = "اختر اليوم والمادة واكتب رقم الحصة.";
+            // A new lesson in a taken period replaces what was there.
+            if (there is null) Db.TimetableSlots.Add(there = new TimetableSlot { ClassRoomId = roomId, Day = day, Period = period });
+            there.ClassSubjectId = subject.Value;
+        }
+        else if (there is null)
+        {
+            (moving.Day, moving.Period, moving.ClassSubjectId) = (day, period, subject.Value);
+        }
+        else
+        {
+            // The lesson that was there goes to where this one came from.
+            if (await BusyAsync(there.ClassSubjectId, moving.Day, moving.Period) is { } otherBusy) { error = otherBusy; return false; }
+            (moving.ClassSubjectId, there.ClassSubjectId) = (there.ClassSubjectId, subject.Value);
+        }
+        await Db.SaveChangesAsync();
+        return true;
+    }
+
+    private async Task SaveAsync()
+    {
+        open = true;
+        if (Slot.Delete)
+        {
+            Db.TimetableSlots.RemoveRange(await Db.TimetableSlots.Where(s => s.Id == Slot.Id && s.ClassRoomId == roomId).ToListAsync());
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo(Here);
             return;
         }
-        var day = (DayOfWeek)Slot.Day;
-        if (link.TeacherId is { } teacherId)
-        {
-            // A teacher cannot be in two classes in the same period.
-            var busyIn = await Db.TimetableSlots
-                .Where(s => s.Day == day && s.Period == Slot.Period && s.ClassRoomId != roomId
-                    && s.ClassSubject!.TeacherId == teacherId && s.ClassRoom!.AcademicYear!.IsCurrent)
-                .Select(s => s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name).FirstOrDefaultAsync();
-            if (busyIn is not null)
-            {
-                error = $"لدى {link.Teacher} حصة في {busyIn} في هذا الوقت.";
-                return;
-            }
-        }
-        // Putting a lesson in a taken period replaces what was there.
-        var slot = await Db.TimetableSlots.SingleOrDefaultAsync(s => s.ClassRoomId == roomId && s.Day == day && s.Period == Slot.Period);
-        if (slot is null)
-            Db.TimetableSlots.Add(slot = new TimetableSlot { ClassRoomId = roomId, Day = day, Period = Slot.Period });
-        slot.ClassSubjectId = link.Id;
-        await Db.SaveChangesAsync();
-        Navigation.NavigateTo(Here);
+        if (await PlaceAsync(Slot.Id, (DayOfWeek)Slot.Day, Slot.Period, Slot.ClassSubjectId)) Navigation.NavigateTo(Here);
     }
 
-    private async Task DeleteAsync()
+    /// <summary>A lesson dropped on a cell.</summary>
+    private async Task MoveAsync()
     {
-        Db.TimetableSlots.RemoveRange(await Db.TimetableSlots.Where(s => s.Id == DeleteId && s.ClassRoomId == roomId).ToListAsync());
-        await Db.SaveChangesAsync();
-        Navigation.NavigateTo(Here);
+        if (await PlaceAsync(Move.SlotId, (DayOfWeek)Move.Day, Move.Period, null)) Navigation.NavigateTo(Here);
     }
 
     private sealed record LinkOption(Guid Id, string Label, Guid? TeacherId, string? Teacher);
-    private sealed record Cell(Guid Id, DayOfWeek Day, int Period, string Subject, string? Teacher);
-    private sealed class NewSlot { public int Day { get; set; } = (int)DayOfWeek.Sunday; public int Period { get; set; } = 1; public Guid ClassSubjectId { get; set; } }
+    private sealed record Cell(Guid Id, DayOfWeek Day, int Period, Guid ClassSubjectId, string Subject, string? Teacher, Guid SubjectId, int? ColorIndex);
+
+    private sealed class SlotForm
+    {
+        /// <summary>Empty for a new lesson.</summary>
+        public Guid? Id { get; set; }
+        public int Day { get; set; } = (int)DayOfWeek.Sunday;
+        public int Period { get; set; } = 1;
+        public Guid ClassSubjectId { get; set; }
+        public bool Delete { get; set; }
+    }
+
+    private sealed class Drop
+    {
+        public Guid SlotId { get; set; }
+        public int Day { get; set; }
+        public int Period { get; set; }
+    }
 }

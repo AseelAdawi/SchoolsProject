@@ -1,0 +1,35 @@
+@* The students of one section as a table; each row opens the student window to change that student. *@
+<table class="list inner">
+    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>تاريخ الميلاد</th><th>أولياء الأمور</th><th></th></tr></thead>
+    <tbody>
+        @foreach (var student in Students)
+        {
+            <tr>
+                <td>@student.Name</td>
+                <td dir="ltr">@student.Number</td>
+                <td>@student.BornOn?.Show()</td>
+                <td>
+                    @if (student.Guardians.Count == 0)
+                    {
+                        <span class="badge">لا يوجد</span>
+                    }
+                    else
+                    {
+                        @string.Join("، ", student.Guardians)
+                    }
+                </td>
+                <td class="actions">
+                    <button type="button" class="small" onclick="openStudent(this)" data-id="@student.Id" data-name="@student.Name" data-number="@student.Number"
+                            data-born="@student.BornOn.Field()" data-gender="@student.Gender" data-room="@student.RoomId">تعديل</button>
+                </td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public List<Row> Students { get; set; } = [];
+
+    /// <summary>A student as the page lists them. RoomId is this year's section, if any.</summary>
+    public sealed record Row(Guid Id, string Name, string? Number, DateOnly? BornOn, int? Gender, Guid? RoomId, List<string> Guardians);
+}

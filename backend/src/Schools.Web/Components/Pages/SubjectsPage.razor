@@ -4,168 +4,370 @@
 @inject NavigationManager Navigation
 
 <PageTitle>المواد</PageTitle>
-<h1>المواد</h1>
+<header class="titled">
+    <h1>المواد والمعلمون</h1>
+    <button type="button" class="primary" onclick="openForm('new-subject', null)">إضافة مادة</button>
+</header>
 
-@if (error is not null)
+<nav class="tabs">
+    <a href="subjects" class="@(BySubject ? null : "active")">حسب الصف</a>
+    <a href="subjects?view=subject" class="@(BySubject ? "active" : null)">حسب المادة</a>
+</nav>
+
+@if (error is not null && open is null)
 {
     <p class="error" role="alert">@error</p>
 }
 
-<div class="columns">
-    <form class="card form" method="post" @formname="add-subject" @onsubmit="AddSubjectAsync">
-        <AntiforgeryToken />
-        <h2>إضافة مادة</h2>
-        <label>اسم المادة <input name="Subject.Name" value="@Subject.Name" required maxlength="80" placeholder="الرياضيات" /></label>
-        <button type="submit" class="primary">إضافة</button>
-    </form>
-
-    @if (subjects.Count > 0 && rooms.Count > 0)
-    {
-        <form class="card form" method="post" @formname="assign" @onsubmit="AssignAsync">
-            <AntiforgeryToken />
-            <h2>مادة لشعبة</h2>
-            <p class="muted">حدّد أي مادة تُدرَّس في أي شعبة ومن يدرّسها. إعادة الاختيار تغيّر المعلم.</p>
-            <label>الشعبة
-                <select name="Assign.ClassRoomId" required>
-                    @foreach (var room in rooms)
-                    {
-                        <option value="@room.Id" selected="@(room.Id == Assign.ClassRoomId)">@room.Label</option>
-                    }
-                </select>
-            </label>
-            <label>المادة
-                <select name="Assign.SubjectId" required>
-                    @foreach (var subject in subjects)
-                    {
-                        <option value="@subject.Id" selected="@(subject.Id == Assign.SubjectId)">@subject.Name</option>
-                    }
-                </select>
-            </label>
-            <label>المعلم
-                <select name="Assign.TeacherId">
-                    <option value="">لم يُحدَّد بعد</option>
-                    @foreach (var teacher in teachers)
-                    {
-                        <option value="@teacher.Id" selected="@(teacher.Id == Assign.TeacherId)">@teacher.Label</option>
-                    }
-                </select>
-            </label>
-            <button type="submit" class="primary">حفظ</button>
-        </form>
-    }
-</div>
-
-@if (subjects.Count > 0 && rooms.Count == 0)
+@if (subjects.Count == 0)
+{
+    <p class="card muted">لا مواد بعد. أضف أول مادة من زر «إضافة مادة».</p>
+}
+else if (rooms.Count == 0)
 {
     <p class="card muted">أضف الصفوف والشعب من صفحة <a href="classes">الصفوف</a> لتوزّع المواد عليها.</p>
 }
-
-<form method="post" @formname="rows" @onsubmit="DeleteAsync">
-    <AntiforgeryToken />
-    @if (subjects.Count > 0)
-    {
-        <h2>مواد المدرسة</h2>
-        <div class="chips">
+else if (!BySubject)
+{
+    <p class="muted">اضغط على خانة لتحدّد من يدرّس المادة في الشعبة، أو في كل شعب الصف مرة واحدة.</p>
+    <div class="cards">
+        @foreach (var grade in grades)
+        {
+            var sections = rooms.Where(r => r.GradeId == grade.Id).ToList();
+            var inGrade = links.Where(l => l.GradeId == grade.Id).ToList();
+            <section class="card subject-card">
+                <h2>@grade.Name</h2>
+                @if (sections.Count == 0)
+                {
+                    <p class="muted">لا شعب لهذا الصف بعد.</p>
+                }
+                else
+                {
+                    <table class="matrix">
+                        <thead>
+                            <tr>
+                                <th>المادة</th>
+                                @foreach (var room in sections)
+                                {
+                                    <th>@room.Name</th>
+                                }
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var subject in subjects.Where(s => inGrade.Any(l => l.SubjectId == s.Id)))
+                            {
+                                var cells = sections.Select(r => inGrade.FirstOrDefault(l => l.RoomId == r.Id && l.SubjectId == subject.Id)).ToList();
+                                var periods = cells.Max(c => c?.Periods ?? 0);
+                                // One name across the row when the same teacher has every section.
+                                var same = sections.Count > 1 && cells.All(c => c is not null && c.TeacherId == cells[0]!.TeacherId);
+                                <tr>
+                                    <th><span class="dot" style="--c: @Ui.SubjectColor(subject.Id, subject.ColorIndex)"></span>@subject.Name @if (periods > 0) { <small>@periods حصص</small> }</th>
+                                    @if (same)
+                                    {
+                                        <td colspan="@sections.Count">
+                                            <button type="button" class="cell @(cells[0]!.TeacherId is null ? "empty" : null)" onclick="openAssign(this)"
+                                                    data-target="@grade.Id" data-subject="@subject.Id" data-teacher="@(cells[0]!.TeacherId)">
+                                                @(cells[0]!.Teacher ?? "لم يُحدَّد") <small>كل الشعب</small>
+                                            </button>
+                                        </td>
+                                    }
+                                    else
+                                    {
+                                        @for (var i = 0; i < sections.Count; i++)
+                                        {
+                                            var cell = cells[i];
+                                            <td>
+                                                <button type="button" class="cell @(cell?.TeacherId is null ? "empty" : null)" onclick="openAssign(this)"
+                                                        data-target="@sections[i].Id" data-subject="@subject.Id" data-teacher="@(cell?.TeacherId)">
+                                                    @(cell is null ? "لا تُدرَّس" : cell.Teacher ?? "لم يُحدَّد")
+                                                </button>
+                                            </td>
+                                        }
+                                    }
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                    <button type="button" class="small" onclick="openAssign(this)" data-target="@grade.Id">إضافة مادة لهذا الصف</button>
+                }
+            </section>
+        }
+    </div>
+}
+else
+{
+    <p class="muted">من يدرّس كل مادة، ولأي صف وشعبة. اضغط على الشعبة لتغيّر معلمها.</p>
+    <form method="post" @formname="rows" @onsubmit="RowAsync">
+        <AntiforgeryToken />
+        <div class="cards">
             @foreach (var subject in subjects)
             {
-                <span class="chip">@subject.Name
-                    <button class="danger" name="DeleteSubjectId" value="@subject.Id" title="حذف المادة" onclick="return confirm('حذف هذه المادة؟')">×</button>
-                </span>
+                var ofSubject = links.Where(l => l.SubjectId == subject.Id).ToList();
+                <section class="card subject-card colored" style="--c: @Ui.SubjectColor(subject.Id, subject.ColorIndex)">
+                    <header class="titled">
+                        <h2>@subject.Name</h2>
+                        @if (ofSubject.Count == 0)
+                        {
+                            <button class="danger" name="DeleteSubjectId" value="@subject.Id" onclick="return confirm('حذف هذه المادة؟')">حذف</button>
+                        }
+                        else
+                        {
+                            <span class="badge">@ofSubject.Count @(ofSubject.Count == 1 ? "شعبة" : "شعب")</span>
+                        }
+                    </header>
+                    @if (ofSubject.Count == 0)
+                    {
+                        <p class="muted">لا تُدرَّس في أي شعبة بعد.</p>
+                    }
+                    @foreach (var byTeacher in ofSubject.Where(l => l.TeacherId is not null).GroupBy(l => l.TeacherId).OrderBy(g => g.First().Teacher))
+                    {
+                        <div class="teacher-row">
+                            <strong>@byTeacher.First().Teacher</strong>
+                            <div class="chips">
+                                @foreach (var link in byTeacher)
+                                {
+                                    <button type="button" class="chip" onclick="openAssign(this)" data-target="@link.RoomId" data-subject="@subject.Id" data-teacher="@link.TeacherId">@link.Class</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @if (ofSubject.Any(l => l.TeacherId is null))
+                    {
+                        <div class="teacher-row">
+                            <strong class="warn">بلا معلم</strong>
+                            <div class="chips">
+                                @foreach (var link in ofSubject.Where(l => l.TeacherId is null))
+                                {
+                                    <button type="button" class="chip empty" onclick="openAssign(this)" data-target="@link.RoomId" data-subject="@subject.Id">@link.Class</button>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <button type="button" class="small" onclick="openForm('new-subject', this)" data-edit="@(Ui.Edit(("Subject.Id", subject.Id), ("Subject.Name", subject.Name)))">تعديل الاسم</button>
+                    <details class="recolor">
+                        <summary>تغيير اللون</summary>
+                        <div class="swatches">
+                            @for (var i = 0; i < Ui.SubjectColors.Length; i++)
+                            {
+                                <button class="swatch" name="Recolor" value="@($"{subject.Id}:{i}")" style="--c: @Ui.SubjectColors[i]" title="اللون @(i + 1)"
+                                        aria-pressed="@(Ui.SubjectColors[i] == Ui.SubjectColor(subject.Id, subject.ColorIndex) ? "true" : "false")"></button>
+                            }
+                        </div>
+                    </details>
+                </section>
             }
         </div>
-    }
-    @if (links.Count > 0)
-    {
-        <h2>المواد في الشعب</h2>
-        <table class="list">
-            <thead><tr><th>الشعبة</th><th>المادة</th><th>المعلم</th><th></th></tr></thead>
-            <tbody>
-                @foreach (var link in links)
-                {
-                    <tr>
-                        <td>@link.Class</td><td>@link.Subject</td>
-                        <td>@(link.Teacher ?? "لم يُحدَّد بعد")</td>
-                        <td class="actions"><button class="danger" name="DeleteLinkId" value="@link.Id" onclick="return confirm('إزالة المادة من هذه الشعبة؟')">إزالة</button></td>
-                    </tr>
-                }
-            </tbody>
-        </table>
-    }
-</form>
-@if (subjects.Count == 0)
-{
-    <p class="muted">لا توجد مواد بعد.</p>
+    </form>
 }
 
+<dialog id="new-subject" class="modal" open="@(open == "subject")">
+    <form class="form" method="post" @formname="add-subject" @onsubmit="AddSubjectAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة مادة" data-edit="تعديل اسم المادة">@(Subject.Id is null ? "إضافة مادة" : "تعديل اسم المادة")</h2>
+        <input type="hidden" name="Subject.Id" value="@Subject.Id" />
+        @if (error is not null && open == "subject")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>اسم المادة <input name="Subject.Name" value="@Subject.Name" required maxlength="80" placeholder="الرياضيات" autofocus /></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="@Here" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="assign" class="modal" open="@(open == "assign")">
+    <form class="form" method="post" @formname="assign" @onsubmit="AssignAsync">
+        <AntiforgeryToken />
+        <h2>من يدرّس المادة؟</h2>
+        @if (error is not null && open == "assign")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>المادة
+            <select name="Assign.SubjectId" required>
+                @foreach (var subject in subjects)
+                {
+                    <option value="@subject.Id" selected="@(subject.Id == Assign.SubjectId)">@subject.Name</option>
+                }
+            </select>
+        </label>
+        <label>لمن
+            <select name="Assign.Target" required>
+                @foreach (var grade in grades)
+                {
+                    var sections = rooms.Where(r => r.GradeId == grade.Id).ToList();
+                    if (sections.Count == 0) continue;
+                    <optgroup label="@grade.Name">
+                        @if (sections.Count > 1)
+                        {
+                            <option value="@grade.Id" selected="@(grade.Id == Assign.Target)">كل شعب @grade.Name</option>
+                        }
+                        @foreach (var room in sections)
+                        {
+                            <option value="@room.Id" selected="@(room.Id == Assign.Target)">@grade.Name - @room.Name</option>
+                        }
+                    </optgroup>
+                }
+            </select>
+        </label>
+        <label>المعلم
+            <select name="Assign.TeacherId">
+                <option value="">لم يُحدَّد بعد</option>
+                @foreach (var teacher in teachers)
+                {
+                    <option value="@teacher.Id" selected="@(teacher.Id == Assign.TeacherId)">@teacher.Label (@(loads.GetValueOrDefault(teacher.Id)) حصة)</option>
+                }
+            </select>
+        </label>
+        <div class="buttons">
+            <button type="submit" class="primary" name="Assign.Remove" value="false">حفظ</button>
+            <button type="submit" class="danger" name="Assign.Remove" value="true" onclick="return confirm('إزالة المادة من الشعبة المختارة؟')">لا تُدرَّس هنا</button>
+            <a class="cancel" href="@Here" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
+    [SupplyParameterFromQuery(Name = "view")] private string? View { get; set; }
     [SupplyParameterFromForm(Name = "Subject", FormName = "add-subject")] private NewSubject? PostedSubject { get; set; }
     private NewSubject Subject => PostedSubject ??= new();
-    [SupplyParameterFromForm(Name = "Assign", FormName = "assign")] private NewLink? PostedAssign { get; set; }
-    private NewLink Assign => PostedAssign ??= new();
+    [SupplyParameterFromForm(Name = "Assign", FormName = "assign")] private Assignment? PostedAssign { get; set; }
+    private Assignment Assign => PostedAssign ??= new();
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteSubjectId { get; set; }
-    [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteLinkId { get; set; }
+    /// <summary>"subject id:colour number", from a colour button.</summary>
+    [SupplyParameterFromForm(FormName = "rows")] private string? Recolor { get; set; }
+
+    private bool BySubject => View == "subject";
+    private string Here => BySubject ? "subjects?view=subject" : "subjects";
 
     private List<Subject> subjects = [];
-    private List<Option> rooms = [];
+    private List<GradeLevel> grades = [];
+    private List<Room> rooms = [];
     private List<Option> teachers = [];
     private List<Link> links = [];
+    /// <summary>Each teacher's lessons a week, in every subject.</summary>
+    private Dictionary<Guid, int> loads = [];
     private string? error;
+    /// <summary>The window to show again when what was entered in it is refused.</summary>
+    private string? open;
 
     protected override async Task OnInitializedAsync()
     {
         subjects = await Db.Subjects.OrderBy(s => s.Name).ToListAsync();
-        rooms = await Db.CurrentClassesAsync();
+        grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name).ToListAsync();
+        rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent).OrderBy(c => c.Name)
+            .Select(c => new Room(c.Id, c.GradeLevelId, c.Name)).ToListAsync();
         teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).Select(t => new Option(t.Id, t.FullName)).ToListAsync();
         links = await Db.ClassSubjects.Where(l => l.ClassRoom!.AcademicYear!.IsCurrent)
-            .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name).ThenBy(l => l.Subject!.Name)
-            .Select(l => new Link(l.Id, l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name, l.Subject!.Name, l.Teacher!.FullName))
+            .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name)
+            .Select(l => new Link(l.Id, l.ClassRoomId, l.ClassRoom!.GradeLevelId, l.SubjectId, l.TeacherId, l.Teacher!.FullName,
+                l.ClassRoom.GradeLevel!.Name + " - " + l.ClassRoom.Name, Db.TimetableSlots.Count(s => s.ClassSubjectId == l.Id)))
             .ToListAsync();
+        loads = links.Where(l => l.TeacherId is not null).GroupBy(l => l.TeacherId!.Value).ToDictionary(g => g.Key, g => g.Sum(l => l.Periods));
     }
 
     private async Task AddSubjectAsync()
     {
+        open = "subject";
         var name = Subject.Name?.Trim();
         if (string.IsNullOrEmpty(name)) { error = "اكتب اسم المادة."; return; }
-        if (subjects.Any(s => s.Name == name)) { error = "هذه المادة موجودة."; return; }
-        Db.Subjects.Add(new Subject { Name = name });
+        if (subjects.Any(s => s.Name == name && s.Id != Subject.Id)) { error = "هذه المادة موجودة."; return; }
+        if (Subject.Id is { } id)
+        {
+            if (subjects.FirstOrDefault(s => s.Id == id) is not { } existing) { error = "هذه المادة غير موجودة."; return; }
+            existing.Name = name;
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo("/" + Here);
+            return;
+        }
+        // A new subject takes the first colour no other subject has.
+        var taken = subjects.Select(s => Ui.SubjectColor(s.Id, s.ColorIndex)).ToHashSet();
+        var free = Array.FindIndex(Ui.SubjectColors, c => !taken.Contains(c));
+        Db.Subjects.Add(new Subject { Name = name, ColorIndex = free >= 0 ? free : subjects.Count % Ui.SubjectColors.Length });
         await Db.SaveChangesAsync();
-        Navigation.NavigateTo("/subjects");
+        Navigation.NavigateTo("/" + Here);
     }
 
+    /// <summary>Sets who teaches a subject in one section or in all the sections of a grade,
+    /// or takes the subject off them.</summary>
     private async Task AssignAsync()
     {
+        open = "assign";
         // The ids come from the browser: accept them only if they are this school's.
-        if (rooms.All(r => r.Id != Assign.ClassRoomId) || subjects.All(s => s.Id != Assign.SubjectId)
-            || (Assign.TeacherId is { } chosen && teachers.All(t => t.Id != chosen)))
+        var targets = rooms.Where(r => r.Id == Assign.Target || r.GradeId == Assign.Target).Select(r => r.Id).ToList();
+        if (targets.Count == 0 || subjects.All(s => s.Id != Assign.SubjectId) || (Assign.TeacherId is { } chosen && teachers.All(t => t.Id != chosen)))
         {
-            error = "اختر الشعبة والمادة.";
+            error = "اختر المادة والصف أو الشعبة.";
             return;
         }
-        var link = await Db.ClassSubjects.SingleOrDefaultAsync(l => l.ClassRoomId == Assign.ClassRoomId && l.SubjectId == Assign.SubjectId);
-        if (link is null)
-            Db.ClassSubjects.Add(link = new ClassSubject { ClassRoomId = Assign.ClassRoomId, SubjectId = Assign.SubjectId });
-        link.TeacherId = Assign.TeacherId;
+        var existing = await Db.ClassSubjects.Where(l => l.SubjectId == Assign.SubjectId && targets.Contains(l.ClassRoomId)).ToListAsync();
+        if (Assign.Remove)
+        {
+            Db.ClassSubjects.RemoveRange(existing);
+            if (!await Db.TrySaveAsync())
+            {
+                error = "لا يمكن إزالة المادة لأن لها حصصاً في الجدول أو مهاماً أو امتحانات.";
+                return;
+            }
+            Navigation.NavigateTo("/" + Here);
+            return;
+        }
+        if (Assign.TeacherId is { } teacherId)
+        {
+            // A teacher already in another class at the time of one of these lessons cannot take them.
+            var linkIds = existing.Select(l => l.Id).ToList();
+            var clash = await Db.TimetableSlots.Where(s => linkIds.Contains(s.ClassSubjectId))
+                .Where(s => Db.TimetableSlots.Any(o => o.Day == s.Day && o.Period == s.Period && o.ClassRoomId != s.ClassRoomId
+                    && o.ClassSubject!.TeacherId == teacherId && o.ClassRoom!.AcademicYear!.IsCurrent))
+                .Select(s => new { s.Day, s.Period }).FirstOrDefaultAsync();
+            if (clash is not null)
+            {
+                error = $"لدى {teachers.First(t => t.Id == teacherId).Label} حصة أخرى يوم {clash.Day.Name()} في الحصة {clash.Period}. عدّل جدول الحصص أولاً.";
+                return;
+            }
+        }
+        foreach (var roomId in targets)
+        {
+            var link = existing.FirstOrDefault(l => l.ClassRoomId == roomId);
+            if (link is null) Db.ClassSubjects.Add(link = new ClassSubject { ClassRoomId = roomId, SubjectId = Assign.SubjectId });
+            link.TeacherId = Assign.TeacherId;
+        }
         await Db.SaveChangesAsync();
-        Navigation.NavigateTo("/subjects");
+        Navigation.NavigateTo("/" + Here);
     }
 
-    private async Task DeleteAsync()
+    private async Task RowAsync()
     {
-        if (DeleteSubjectId is { } subjectId)
-            Db.Subjects.RemoveRange(await Db.Subjects.Where(s => s.Id == subjectId).ToListAsync());
-        if (DeleteLinkId is { } linkId)
-            Db.ClassSubjects.RemoveRange(await Db.ClassSubjects.Where(l => l.Id == linkId).ToListAsync());
+        var parts = (Recolor ?? "").Split(':');
+        if (parts.Length == 2 && Guid.TryParse(parts[0], out var subjectId) && int.TryParse(parts[1], out var color)
+            && color >= 0 && color < Ui.SubjectColors.Length && subjects.FirstOrDefault(s => s.Id == subjectId) is { } recolored)
+        {
+            recolored.ColorIndex = color;
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo("/" + Here);
+            return;
+        }
+        Db.Subjects.RemoveRange(await Db.Subjects.Where(s => s.Id == DeleteSubjectId).ToListAsync());
         if (!await Db.TrySaveAsync())
         {
-            error = DeleteSubjectId is null
-                ? "لا يمكن إزالة المادة من الشعبة لأن لها حصصاً أو مهاماً أو امتحانات."
-                : "لا يمكن حذف المادة لأنها مستخدمة في شعبة. أزلها من الشعب أولاً.";
+            error = "لا يمكن حذف المادة لأنها تُدرَّس في شعبة.";
             return;
         }
-        Navigation.NavigateTo("/subjects");
+        Navigation.NavigateTo("/" + Here);
     }
 
-    private sealed record Link(Guid Id, string Class, string Subject, string? Teacher);
-    private sealed class NewSubject { public string? Name { get; set; } }
-    private sealed class NewLink { public Guid ClassRoomId { get; set; } public Guid SubjectId { get; set; } public Guid? TeacherId { get; set; } }
+    private sealed record Room(Guid Id, Guid GradeId, string Name);
+    private sealed record Link(Guid Id, Guid RoomId, Guid GradeId, Guid SubjectId, Guid? TeacherId, string? Teacher, string Class, int Periods);
+    private sealed class NewSubject { public Guid? Id { get; set; } public string? Name { get; set; } }
+
+    private sealed class Assignment
+    {
+        /// <summary>A section, or a grade for all its sections.</summary>
+        public Guid Target { get; set; }
+        public Guid SubjectId { get; set; }
+        public Guid? TeacherId { get; set; }
+        public bool Remove { get; set; }
+    }
 }

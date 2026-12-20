@@ -11,7 +11,7 @@
     <button type="submit" class="primary">عرض</button>
 </form>
 
-@if (error is not null)
+@if (error is not null && !open)
 {
     <p class="error" role="alert">@error</p>
 }
@@ -20,7 +20,7 @@
 {
     <form class="card form" method="post" @formname="prepare" @onsubmit="PrepareAsync">
         <AntiforgeryToken />
-        <p>@missing من المعلمين ليس لهم راتب مسجل لشهر @MonthKey. التجهيز ينشئ راتب كل منهم من راتبه الأساسي، ثم تعدّل العلاوات والخصومات.</p>
+        <p>@missing من المعلمين ليس لهم راتب مسجل لشهر @MonthKey. التجهيز ينشئ راتب كل منهم من راتبه الأساسي، ثم تعدّل العلاوات والخصومات من زر «تعديل» في كل سطر.</p>
         <button type="submit" class="primary">تجهيز رواتب الشهر</button>
     </form>
 }
@@ -37,31 +37,9 @@ else if (rows.Count == 0)
         <div class="tile"><span>المتبقي</span><strong>@rows.Where(r => r.PaidOn == null).Sum(r => r.Net).Money()</strong></div>
     </div>
 
-    @if (rows.Any(r => r.PaidOn == null))
-    {
-        <form class="card form" method="post" @formname="adjust" @onsubmit="AdjustAsync">
-            <AntiforgeryToken />
-            <h2>علاوات وخصومات</h2>
-            <div class="grid">
-                <label>المعلم
-                    <select name="Adjust.PaymentId" required>
-                        @foreach (var row in rows.Where(r => r.PaidOn == null))
-                        {
-                            <option value="@row.Id" selected="@(row.Id == Adjust.PaymentId)">@row.Teacher</option>
-                        }
-                    </select>
-                </label>
-                <label>العلاوات <input name="Adjust.Allowances" value="@Adjust.Allowances.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
-                <label>الخصومات <input name="Adjust.Deductions" value="@Adjust.Deductions.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
-                <label>ملاحظة <input name="Adjust.Note" value="@Adjust.Note" maxlength="200" /></label>
-            </div>
-            <button type="submit" class="primary">حفظ</button>
-        </form>
-    }
-
     <form method="post" @formname="rows" @onsubmit="RowAsync">
         <AntiforgeryToken />
-        <table class="list">
+        <table class="list spaced-top">
             <thead><tr><th>المعلم</th><th>الأساسي</th><th>العلاوات</th><th>الخصومات</th><th>الصافي</th><th>ملاحظة</th><th>الحالة</th><th></th></tr></thead>
             <tbody>
                 @foreach (var row in rows)
@@ -79,6 +57,9 @@ else if (rows.Count == 0)
                             <td><span class="badge warn">لم يُدفع</span></td>
                             <td class="actions">
                                 <button class="small" name="PayId" value="@row.Id">تسجيل الدفع</button>
+                                <button type="button" class="small" onclick="openForm('edit', this)"
+                                        data-edit="@(Ui.Edit(("Adjust.PaymentId", row.Id), ("Adjust.Teacher", row.Teacher), ("Adjust.BaseSalary", row.BaseSalary),
+                                                       ("Adjust.Allowances", row.Allowances), ("Adjust.Deductions", row.Deductions), ("Adjust.Note", row.Note)))">تعديل</button>
                                 <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف راتب هذا الشهر لهذا المعلم؟')">حذف</button>
                             </td>
                         }
@@ -88,6 +69,27 @@ else if (rows.Count == 0)
         </table>
     </form>
 }
+
+<dialog id="edit" class="modal" open="@open">
+    <form class="form" method="post" @formname="adjust" @onsubmit="AdjustAsync">
+        <AntiforgeryToken />
+        <h2>تعديل الراتب</h2>
+        @if (error is not null && open)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Adjust.PaymentId" value="@Adjust.PaymentId" />
+        <label>المعلم <input name="Adjust.Teacher" value="@Adjust.Teacher" readonly tabindex="-1" /></label>
+        <label>الراتب الأساسي لهذا الشهر <input name="Adjust.BaseSalary" value="@Adjust.BaseSalary.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+        <label>العلاوات <input name="Adjust.Allowances" value="@Adjust.Allowances.Field()" type="number" min="0" step="0.01" required dir="ltr" autofocus /></label>
+        <label>الخصومات <input name="Adjust.Deductions" value="@Adjust.Deductions.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+        <label>ملاحظة <input name="Adjust.Note" value="@Adjust.Note" maxlength="200" /></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="@Here.TrimStart('/')" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
 
 @code {
     [SupplyParameterFromQuery(Name = "month")] private string? Month { get; set; }
@@ -100,6 +102,7 @@ else if (rows.Count == 0)
     private int year, month, missing;
     private List<Row> rows = [];
     private string? error;
+    private bool open;
 
     private string MonthKey => $"{year:0000}-{month:00}";
     private string Here => "/salaries?month=" + MonthKey;
@@ -130,10 +133,11 @@ else if (rows.Count == 0)
 
     private async Task AdjustAsync()
     {
+        open = true;
         var payment = await Db.SalaryPayments.SingleOrDefaultAsync(p => p.Id == Adjust.PaymentId && p.Year == year && p.Month == month);
-        if (payment is null || Adjust.Allowances is not >= 0 || Adjust.Deductions is not >= 0)
+        if (payment is null || Adjust.BaseSalary is not >= 0 || Adjust.Allowances is not >= 0 || Adjust.Deductions is not >= 0)
         {
-            error = "اختر المعلم واكتب العلاوات والخصومات (صفر إن لم توجد).";
+            error = "اكتب الراتب الأساسي والعلاوات والخصومات (صفر إن لم توجد).";
             return;
         }
         if (payment.PaidOn is not null)
@@ -141,12 +145,12 @@ else if (rows.Count == 0)
             error = "هذا الراتب مدفوع. ألغِ الدفع أولاً لتعدّله.";
             return;
         }
-        if (Adjust.Deductions > payment.BaseSalary + Adjust.Allowances)
+        if (Adjust.Deductions > Adjust.BaseSalary + Adjust.Allowances)
         {
             error = "الخصومات أكبر من الراتب مع العلاوات.";
             return;
         }
-        (payment.Allowances, payment.Deductions) = (Adjust.Allowances.Value, Adjust.Deductions.Value);
+        (payment.BaseSalary, payment.Allowances, payment.Deductions) = (Adjust.BaseSalary.Value, Adjust.Allowances.Value, Adjust.Deductions.Value);
         payment.Note = string.IsNullOrWhiteSpace(Adjust.Note) ? null : Adjust.Note.Trim();
         await Db.SaveChangesAsync();
         Navigation.NavigateTo(Here);
@@ -171,6 +175,9 @@ else if (rows.Count == 0)
     private sealed class Adjustment
     {
         public Guid PaymentId { get; set; }
+        /// <summary>Shown in the window only; the payment says whose it is.</summary>
+        public string? Teacher { get; set; }
+        public decimal? BaseSalary { get; set; }
         public decimal? Allowances { get; set; }
         public decimal? Deductions { get; set; }
         public string? Note { get; set; }

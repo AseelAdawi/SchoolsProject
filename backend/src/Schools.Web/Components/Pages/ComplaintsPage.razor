@@ -4,56 +4,17 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الشكاوى</PageTitle>
-<h1>الشكاوى على الطلاب</h1>
-
-@if (error is not null)
-{
-    <p class="error" role="alert">@error</p>
-}
+<header class="titled">
+    <h1>الشكاوى على الطلاب</h1>
+    @if (students.Count > 0)
+    {
+        <button type="button" class="primary" onclick="openForm('edit', null)">إضافة شكوى</button>
+    }
+</header>
 
 @if (students.Count == 0)
 {
     <p class="card muted">سجّل الطلاب أولاً من صفحة <a href="students">الطلاب</a>.</p>
-}
-else
-{
-    <div class="columns">
-        <form class="card form" method="post" @formname="add-complaint" @onsubmit="AddAsync">
-            <AntiforgeryToken />
-            <h2>تسجيل شكوى</h2>
-            <label>الطالب
-                <select name="Input.StudentId" required>
-                    @foreach (var student in students)
-                    {
-                        <option value="@student.Id" selected="@(student.Id == Input.StudentId)">@student.Label</option>
-                    }
-                </select>
-            </label>
-            <label>التاريخ <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
-            <label>موضوع الشكوى <input name="Input.Title" value="@Input.Title" required maxlength="150" /></label>
-            <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
-            <label>مقدّم الشكوى <input name="Input.ReportedBy" value="@Input.ReportedBy" maxlength="120" placeholder="اسم المعلم أو ولي الأمر" /></label>
-            <button type="submit" class="primary">تسجيل</button>
-        </form>
-
-        @if (rows.Any(r => r.ResolvedOn == null))
-        {
-            <form class="card form" method="post" @formname="resolve" @onsubmit="ResolveAsync">
-                <AntiforgeryToken />
-                <h2>معالجة شكوى</h2>
-                <label>الشكوى
-                    <select name="Resolve.ComplaintId" required>
-                        @foreach (var row in rows.Where(r => r.ResolvedOn == null))
-                        {
-                            <option value="@row.Id" selected="@(row.Id == Resolve.ComplaintId)">@row.Student: @row.Title</option>
-                        }
-                    </select>
-                </label>
-                <label>ما الإجراء الذي اتُّخذ؟ <textarea name="Resolve.Resolution" rows="3" required maxlength="2000">@Resolve.Resolution</textarea></label>
-                <button type="submit" class="primary">إغلاق الشكوى</button>
-            </form>
-        }
-    </div>
 }
 
 <form method="post" @formname="rows" @onsubmit="RowAsync">
@@ -67,19 +28,30 @@ else
                     <td>@row.Day.Show()</td><td>@row.Student</td><td>@row.Class</td>
                     <td><strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
                     <td>@row.ReportedBy</td>
-                    @if (row.ResolvedOn is { } resolvedOn)
-                    {
-                        <td><span class="badge ok">عولجت @resolvedOn.Show()</span><div class="muted note">@row.Resolution</div></td>
-                        <td class="actions">
+                    <td>
+                        @if (row.ResolvedOn is { } resolvedOn)
+                        {
+                            <span class="badge ok">عولجت @resolvedOn.Show()</span><div class="muted note">@row.Resolution</div>
+                        }
+                        else
+                        {
+                            <span class="badge warn">مفتوحة</span>
+                        }
+                    </td>
+                    <td class="actions">
+                        @if (row.ResolvedOn is null)
+                        {
+                            <button type="button" class="small" onclick="openForm('resolve', this)" data-edit="@(Ui.Edit(("Resolve.ComplaintId", row.Id), ("Resolve.Resolution", "")))">معالجة</button>
+                        }
+                        else
+                        {
                             <button class="small" name="ReopenId" value="@row.Id">إعادة فتح</button>
-                            <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه الشكوى؟')">حذف</button>
-                        </td>
-                    }
-                    else
-                    {
-                        <td><span class="badge warn">مفتوحة</span></td>
-                        <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه الشكوى؟')">حذف</button></td>
-                    }
+                        }
+                        <button type="button" class="small" onclick="openForm('edit', this)"
+                                data-edit="@(Ui.Edit(("Input.Id", row.Id), ("Input.StudentId", row.StudentId), ("Input.Day", row.Day), ("Input.Title", row.Title), ("Input.Details", row.Details),
+                                               ("Input.ReportedBy", row.ReportedBy), ("Input.Resolution", row.Resolution)))">تعديل</button>
+                        <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذه الشكوى؟')">حذف</button>
+                    </td>
                 </tr>
             }
         </tbody>
@@ -90,9 +62,57 @@ else
     <p class="muted">لا توجد شكاوى.</p>
 }
 
+<dialog id="edit" class="modal wide" open="@(open == "edit")">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="save" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة شكوى" data-edit="تعديل الشكوى">@(Input.Id is null ? "إضافة شكوى" : "تعديل الشكوى")</h2>
+        @if (error is not null && open == "edit")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        <div class="grid two">
+            <label>الطالب
+                <select name="Input.StudentId" required>
+                    @foreach (var student in students)
+                    {
+                        <option value="@student.Id" selected="@(student.Id == Input.StudentId)">@student.Label</option>
+                    }
+                </select>
+            </label>
+            <label>التاريخ <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
+        </div>
+        <label>موضوع الشكوى <input name="Input.Title" value="@Input.Title" required maxlength="150" /></label>
+        <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+        <label>مقدّم الشكوى <input name="Input.ReportedBy" value="@Input.ReportedBy" maxlength="120" placeholder="اسم المعلم أو ولي الأمر" /></label>
+        <label class="edit-only">الإجراء المتخذ (إن عولجت) <textarea name="Input.Resolution" rows="2" maxlength="2000">@Input.Resolution</textarea></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="complaints" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="resolve" class="modal" open="@(open == "resolve")">
+    <form class="form" method="post" @formname="resolve" @onsubmit="ResolveAsync">
+        <AntiforgeryToken />
+        <h2>معالجة الشكوى</h2>
+        @if (error is not null && open == "resolve")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Resolve.ComplaintId" value="@Resolve.ComplaintId" />
+        <label>ما الإجراء الذي اتُّخذ؟ <textarea name="Resolve.Resolution" rows="3" required maxlength="2000" autofocus>@Resolve.Resolution</textarea></label>
+        <div class="buttons">
+            <button type="submit" class="primary">إغلاق الشكوى</button>
+            <a class="cancel" href="complaints" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
-    [SupplyParameterFromForm(Name = "Input", FormName = "add-complaint")] private NewComplaint? PostedInput { get; set; }
-    private NewComplaint Input => PostedInput ??= new() { Day = Ui.Today };
+    [SupplyParameterFromForm(Name = "Input", FormName = "save")] private Form? PostedInput { get; set; }
+    private Form Input => PostedInput ??= new() { Day = Ui.Today };
     [SupplyParameterFromForm(Name = "Resolve", FormName = "resolve")] private Closing? PostedResolve { get; set; }
     private Closing Resolve => PostedResolve ??= new();
     [SupplyParameterFromForm(FormName = "rows")] private Guid? ReopenId { get; set; }
@@ -101,6 +121,8 @@ else
     private List<Option> students = [];
     private List<Row> rows = [];
     private string? error;
+    /// <summary>The window to show again when what was entered in it is refused.</summary>
+    private string? open;
 
     protected override async Task OnInitializedAsync()
     {
@@ -108,37 +130,40 @@ else
             .Select(s => new Option(s.Id, s.FullName + (s.StudentNumber == null ? "" : " (" + s.StudentNumber + ")"))).ToListAsync();
         // Open complaints first, then the newest.
         rows = await Db.StudentComplaints.OrderBy(c => c.ResolvedOn != null).ThenByDescending(c => c.Day).ThenByDescending(c => c.CreatedAt).Take(200)
-            .Select(c => new Row(c.Id, c.Day, c.Student!.FullName,
+            .Select(c => new Row(c.Id, c.Day, c.StudentId, c.Student!.FullName,
                 c.Student.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent)
                     .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault(),
                 c.Title, c.Details, c.ReportedBy, c.ResolvedOn, c.Resolution))
             .ToListAsync();
     }
 
-    private async Task AddAsync()
+    private async Task SaveAsync()
     {
+        open = "edit";
         // The student comes from the browser: accept them only if they are this school's.
         if (string.IsNullOrWhiteSpace(Input.Title) || Input.Day is null || students.All(s => s.Id != Input.StudentId))
         {
             error = "اختر الطالب واكتب موضوع الشكوى وتاريخها.";
             return;
         }
-        Db.StudentComplaints.Add(new StudentComplaint
-        {
-            StudentId = Input.StudentId, Day = Input.Day.Value, Title = Input.Title.Trim(),
-            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
-            ReportedBy = string.IsNullOrWhiteSpace(Input.ReportedBy) ? null : Input.ReportedBy.Trim(),
-        });
+        var complaint = Input.Id is { } id ? await Db.StudentComplaints.SingleOrDefaultAsync(c => c.Id == id) : null;
+        if (complaint is null) Db.StudentComplaints.Add(complaint = new StudentComplaint { Title = "" });
+        (complaint.StudentId, complaint.Day, complaint.Title) = (Input.StudentId, Input.Day.Value, Input.Title.Trim());
+        complaint.Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim();
+        complaint.ReportedBy = string.IsNullOrWhiteSpace(Input.ReportedBy) ? null : Input.ReportedBy.Trim();
+        // The action taken is corrected here only for a complaint already dealt with.
+        if (complaint.ResolvedOn is not null && !string.IsNullOrWhiteSpace(Input.Resolution)) complaint.Resolution = Input.Resolution.Trim();
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/complaints");
     }
 
     private async Task ResolveAsync()
     {
+        open = "resolve";
         var complaint = await Db.StudentComplaints.SingleOrDefaultAsync(c => c.Id == Resolve.ComplaintId && c.ResolvedOn == null);
         if (complaint is null || string.IsNullOrWhiteSpace(Resolve.Resolution))
         {
-            error = "اختر الشكوى واكتب الإجراء الذي اتُّخذ.";
+            error = "اكتب الإجراء الذي اتُّخذ.";
             return;
         }
         (complaint.ResolvedOn, complaint.Resolution) = (Ui.Today, Resolve.Resolution.Trim());
@@ -158,15 +183,17 @@ else
         Navigation.NavigateTo("/complaints");
     }
 
-    private sealed record Row(Guid Id, DateOnly Day, string Student, string? Class, string Title, string? Details, string? ReportedBy, DateOnly? ResolvedOn, string? Resolution);
+    private sealed record Row(Guid Id, DateOnly Day, Guid StudentId, string Student, string? Class, string Title, string? Details, string? ReportedBy, DateOnly? ResolvedOn, string? Resolution);
 
-    private sealed class NewComplaint
+    private sealed class Form
     {
+        public Guid? Id { get; set; }
         public Guid StudentId { get; set; }
         public DateOnly? Day { get; set; }
         public string? Title { get; set; }
         public string? Details { get; set; }
         public string? ReportedBy { get; set; }
+        public string? Resolution { get; set; }
     }
 
     private sealed class Closing { public Guid ComplaintId { get; set; } public string? Resolution { get; set; } }

@@ -43,6 +43,29 @@ public static class Ui
 
     public static string Name(this AssignmentKind kind) => kind == AssignmentKind.Weekly ? "أسبوعية" : "يومية";
 
+    /// <summary>The calm colours subjects are shown in. No yellow: that is the colour of "nobody set yet".</summary>
+    public static readonly string[] SubjectColors =
+        ["#2F7D5B", "#3B77B5", "#7A5BB0", "#C4594B", "#2A8C8C", "#B85A8D", "#4E5FB8", "#8A6A4A", "#6F8A3A", "#5B6F82"];
+
+    /// <summary>A subject's colour: the one chosen for it, or always the same one from its id.</summary>
+    public static string SubjectColor(Guid id, int? index) =>
+        SubjectColors[(index ?? (int)(BitConverter.ToUInt32(id.ToByteArray(), 12) % (uint)SubjectColors.Length)) % SubjectColors.Length];
+
+    /// <summary>A row's values for its "edit" button, as the browser's form takes them:
+    /// field name to text, in JSON. The page's script fills the window from it.</summary>
+    public static string Edit(params (string Field, object? Value)[] fields) =>
+        System.Text.Json.JsonSerializer.Serialize(fields.ToDictionary(f => f.Field, f => f.Value switch
+        {
+            null => "",
+            DateOnly day => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            TimeOnly time => time.ToString("HH:mm", CultureInfo.InvariantCulture),
+            decimal amount => amount.ToString("0.##", CultureInfo.InvariantCulture),
+            bool flag => flag ? "true" : "false",
+            Enum value => Convert.ToInt32(value).ToString(CultureInfo.InvariantCulture),
+            IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
+            var other => other.ToString() ?? "",
+        }));
+
     public static DateOnly Today => DateOnly.FromDateTime(DateTime.Now);
 
     public static string Show(this DateOnly day) => day.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);

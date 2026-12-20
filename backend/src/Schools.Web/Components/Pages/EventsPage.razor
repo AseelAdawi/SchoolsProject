@@ -4,41 +4,10 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الأحداث</PageTitle>
-<h1>أحداث المدرسة</h1>
-
-<form class="card form" method="post" @formname="add-event" @onsubmit="AddAsync">
-    <AntiforgeryToken />
-    <h2>حدث جديد</h2>
-    @if (error is not null)
-    {
-        <p class="error" role="alert">@error</p>
-    }
-    <div class="grid">
-        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="اجتماع أولياء الأمور" /></label>
-        <label>النوع
-            <select name="Input.Kind">
-                @foreach (var kind in Enum.GetValues<EventKind>())
-                {
-                    <option value="@((int)kind)" selected="@((int)kind == Input.Kind)">@kind.Name()</option>
-                }
-            </select>
-        </label>
-        <label>يبدأ في <input name="Input.StartsOn" value="@Input.StartsOn.Field()" type="date" required /></label>
-        <label>ينتهي في (إن كان أكثر من يوم) <input name="Input.EndsOn" value="@Input.EndsOn.Field()" type="date" /></label>
-        <label>المكان <input name="Input.Location" value="@Input.Location" maxlength="120" /></label>
-        <label>يخص
-            <select name="Input.ClassRoomId">
-                <option value="">كل المدرسة</option>
-                @foreach (var room in rooms)
-                {
-                    <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
-                }
-            </select>
-        </label>
-    </div>
-    <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
-    <button type="submit" class="primary">إضافة</button>
-</form>
+<header class="titled">
+    <h1>أحداث المدرسة</h1>
+    <button type="button" class="primary" onclick="openForm('edit', null)">إضافة حدث</button>
+</header>
 
 <form method="post" @formname="rows" @onsubmit="DeleteAsync">
     <AntiforgeryToken />
@@ -49,7 +18,7 @@
             {
                 var last = row.EndsOn ?? row.StartsOn;
                 <tr class="@(last < Ui.Today ? "past" : null)">
-                    <td>@row.StartsOn.Show()@if (row.EndsOn is { } endsOn) { <span> - @endsOn.Show()</span> }</td>
+                    <td>@row.StartsOn.Show()@if (row.EndsOn is { } endsOn) { <span> - @endsOn.Show()</span> } <span dir="ltr">@row.At?.ToString("HH:mm")</span></td>
                     <td><span class="badge">@row.Kind.Name()</span> <strong>@row.Title</strong>@if (!string.IsNullOrEmpty(row.Details)) { <div class="muted note">@row.Details</div> }</td>
                     <td>@row.Location</td><td>@(row.Class ?? "كل المدرسة")</td>
                     <td>
@@ -66,7 +35,12 @@
                             <span class="badge warn">قادم</span>
                         }
                     </td>
-                    <td class="actions"><button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الحدث؟')">حذف</button></td>
+                    <td class="actions">
+                        <button type="button" class="small" onclick="openForm('edit', this)"
+                                data-edit="@(Ui.Edit(("Input.Id", row.Id), ("Input.Kind", row.Kind), ("Input.Title", row.Title), ("Input.StartsOn", row.StartsOn), ("Input.EndsOn", row.EndsOn),
+                                               ("Input.At", row.At), ("Input.Location", row.Location), ("Input.ClassRoomId", row.ClassRoomId), ("Input.Details", row.Details)))">تعديل</button>
+                        <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الحدث؟')">حذف</button>
+                    </td>
                 </tr>
             }
         </tbody>
@@ -77,14 +51,58 @@
     <p class="muted">لا توجد أحداث بعد.</p>
 }
 
+<dialog id="edit" class="modal wide" open="@open">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="save" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة حدث" data-edit="تعديل الحدث">@(Input.Id is null ? "إضافة حدث" : "تعديل الحدث")</h2>
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" placeholder="اجتماع أولياء الأمور" autofocus /></label>
+        <div class="grid two">
+            <label>النوع
+                <select name="Input.Kind">
+                    @foreach (var kind in Enum.GetValues<EventKind>())
+                    {
+                        <option value="@((int)kind)" selected="@((int)kind == Input.Kind)">@kind.Name()</option>
+                    }
+                </select>
+            </label>
+            <label>يخص
+                <select name="Input.ClassRoomId">
+                    <option value="">كل المدرسة</option>
+                    @foreach (var room in rooms)
+                    {
+                        <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
+                    }
+                </select>
+            </label>
+            <label>يبدأ في <input name="Input.StartsOn" value="@Input.StartsOn.Field()" type="date" required /></label>
+            <label>ينتهي في (إن كان أكثر من يوم) <input name="Input.EndsOn" value="@Input.EndsOn.Field()" type="date" /></label>
+            <label>الساعة <input name="Input.At" value="@Input.At?.ToString("HH:mm")" type="time" dir="ltr" /></label>
+            <label>المكان <input name="Input.Location" value="@Input.Location" maxlength="120" /></label>
+        </div>
+        <label>التفاصيل <textarea name="Input.Details" rows="3" maxlength="2000">@Input.Details</textarea></label>
+        <p class="muted">يصل إشعار بالحدث عند إضافته. للاجتماع الذي له ساعة يصل تذكير قبلها بنصف ساعة.</p>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="events" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
-    [SupplyParameterFromForm(Name = "Input", FormName = "add-event")] private NewEvent? PostedInput { get; set; }
-    private NewEvent Input => PostedInput ??= new();
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromForm(Name = "Input", FormName = "save")] private Form? PostedInput { get; set; }
+    private Form Input => PostedInput ??= new();
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
 
     private List<Option> rooms = [];
     private List<Row> rows = [];
     private string? error;
+    private bool open;
 
     protected override async Task OnInitializedAsync()
     {
@@ -92,17 +110,19 @@
         var today = Ui.Today;
         // What is coming first, nearest first; then what has passed, most recent first.
         var all = await Db.SchoolEvents
-            .Select(e => new Row(e.Id, e.Kind, e.Title, e.Details, e.Location, e.StartsOn, e.EndsOn,
+            .Select(e => new Row(e.Id, e.Kind, e.Title, e.Details, e.Location, e.StartsOn, e.EndsOn, e.At, e.ClassRoomId,
                 e.ClassRoom == null ? null : e.ClassRoom.GradeLevel!.Name + " - " + e.ClassRoom.Name))
             .ToListAsync();
         rows = all.Where(e => (e.EndsOn ?? e.StartsOn) >= today).OrderBy(e => e.StartsOn)
             .Concat(all.Where(e => (e.EndsOn ?? e.StartsOn) < today).OrderByDescending(e => e.StartsOn).Take(100)).ToList();
     }
 
-    private async Task AddAsync()
+    private async Task SaveAsync()
     {
+        open = true;
         // The class comes from the browser: accept it only if it is one of this school's.
-        if (string.IsNullOrWhiteSpace(Input.Title) || Input.StartsOn is null || !Enum.IsDefined((EventKind)Input.Kind) || (Input.ClassRoomId is { } room && rooms.All(r => r.Id != room)))
+        if (string.IsNullOrWhiteSpace(Input.Title) || Input.StartsOn is null || !Enum.IsDefined((EventKind)Input.Kind)
+            || (Input.ClassRoomId is { } room && rooms.All(r => r.Id != room)))
         {
             error = "اكتب عنوان الحدث وتاريخه.";
             return;
@@ -112,34 +132,44 @@
             error = "تاريخ النهاية لا يكون قبل البداية.";
             return;
         }
-        Db.SchoolEvents.Add(new SchoolEvent
-        {
-            Kind = (EventKind)Input.Kind, Title = Input.Title.Trim(), StartsOn = Input.StartsOn.Value, EndsOn = Input.EndsOn == Input.StartsOn ? null : Input.EndsOn,
-            Location = string.IsNullOrWhiteSpace(Input.Location) ? null : Input.Location.Trim(),
-            Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim(),
-            ClassRoomId = Input.ClassRoomId,
-        });
+        var item = Input.Id is { } id ? await Db.SchoolEvents.SingleOrDefaultAsync(e => e.Id == id) : null;
+        var isNew = item is null;
+        if (isNew) Db.SchoolEvents.Add(item = new SchoolEvent { Title = "" });
+        // A meeting moved to another time is reminded of again.
+        if (!isNew && (item!.StartsOn != Input.StartsOn || item.At != Input.At)) item.ReminderSent = false;
+        item!.Kind = (EventKind)Input.Kind;
+        item.Title = Input.Title.Trim();
+        item.StartsOn = Input.StartsOn.Value;
+        item.EndsOn = Input.EndsOn == Input.StartsOn ? null : Input.EndsOn;
+        item.At = Input.At;
+        item.Location = string.IsNullOrWhiteSpace(Input.Location) ? null : Input.Location.Trim();
+        item.Details = string.IsNullOrWhiteSpace(Input.Details) ? null : Input.Details.Trim();
+        item.ClassRoomId = Input.ClassRoomId;
+        if (isNew) await Notifications.EventAsync(Db, Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!), item);
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/events");
     }
 
     private async Task DeleteAsync()
     {
+        Db.Notifications.RemoveRange(await Db.Notifications.Where(n => n.SourceId == DeleteId).ToListAsync());
         Db.SchoolEvents.RemoveRange(await Db.SchoolEvents.Where(e => e.Id == DeleteId).ToListAsync());
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/events");
     }
 
-    private sealed record Row(Guid Id, EventKind Kind, string Title, string? Details, string? Location, DateOnly StartsOn, DateOnly? EndsOn, string? Class);
+    private sealed record Row(Guid Id, EventKind Kind, string Title, string? Details, string? Location, DateOnly StartsOn, DateOnly? EndsOn, TimeOnly? At, Guid? ClassRoomId, string? Class);
 
-    private sealed class NewEvent
+    private sealed class Form
     {
+        public Guid? Id { get; set; }
         public int Kind { get; set; }
         public string? Title { get; set; }
         public string? Details { get; set; }
         public string? Location { get; set; }
         public DateOnly? StartsOn { get; set; }
         public DateOnly? EndsOn { get; set; }
+        public TimeOnly? At { get; set; }
         public Guid? ClassRoomId { get; set; }
     }
 }

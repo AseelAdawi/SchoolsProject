@@ -4,88 +4,138 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الصفوف</PageTitle>
-<h1>الصفوف</h1>
-
-@if (error is not null)
-{
-    <p class="error" role="alert">@error</p>
-}
 
 @if (year is null)
 {
+    <h1>الصفوف</h1>
+    @if (error is not null)
+    {
+        <p class="error" role="alert">@error</p>
+    }
     <form class="card form" method="post" @formname="add-year" @onsubmit="AddYearAsync">
         <AntiforgeryToken />
         <h2>ابدأ بالسنة الدراسية</h2>
         <p class="muted">الصفوف تتبع سنة دراسية. أضف السنة الحالية أولاً.</p>
         <div class="grid">
             <label>اسم السنة <input name="Year.Name" value="@Year.Name" required maxlength="30" placeholder="2026/2027" /></label>
-            <label>تبدأ في <input name="Year.StartsOn" value="@Year.StartsOn?.ToString("yyyy-MM-dd")" type="date" required /></label>
-            <label>تنتهي في <input name="Year.EndsOn" value="@Year.EndsOn?.ToString("yyyy-MM-dd")" type="date" required /></label>
+            <label>تبدأ في <input name="Year.StartsOn" value="@Year.StartsOn.Field()" type="date" required /></label>
+            <label>تنتهي في <input name="Year.EndsOn" value="@Year.EndsOn.Field()" type="date" required /></label>
         </div>
         <button type="submit" class="primary">إضافة السنة</button>
     </form>
 }
 else
 {
-    <p class="muted">السنة الدراسية الحالية: <strong>@year.Name</strong></p>
+    <header class="titled">
+        <h1>الصفوف</h1>
+        <button type="button" class="primary" onclick="openForm('new-grade', null)">إضافة صف جديد</button>
+    </header>
+    <p class="muted">السنة الدراسية الحالية: <strong>@year.Name</strong>. اضغط على الصف لترى شُعبه.</p>
+    @if (error is not null && !gradeFormOpen && !sectionFormOpen)
+    {
+        <p class="error" role="alert">@error</p>
+    }
 
-    <div class="columns">
-        <form class="card form" method="post" @formname="add-grade" @onsubmit="AddGradeAsync">
-            <AntiforgeryToken />
-            <h2>إضافة مرحلة (صف دراسي)</h2>
-            <label>الاسم <input name="Grade.Name" value="@Grade.Name" required maxlength="60" placeholder="الصف الأول" /></label>
-            <button type="submit" class="primary">إضافة</button>
-        </form>
-
-        @if (grades.Count > 0)
+    <form method="post" @formname="rows" @onsubmit="AddSectionAsync">
+        <AntiforgeryToken />
+        @foreach (var grade in grades)
         {
-            <form class="card form" method="post" @formname="add-class" @onsubmit="AddClassAsync">
-                <AntiforgeryToken />
-                <h2>إضافة شعبة</h2>
-                <label>المرحلة
-                    <select name="Class.GradeLevelId" required>
-                        @foreach (var grade in grades)
-                        {
-                            <option value="@grade.Id" selected="@(grade.Id == Class.GradeLevelId)">@grade.Name</option>
-                        }
-                    </select>
-                </label>
-                <label>اسم الشعبة <input name="Class.Name" value="@Class.Name" required maxlength="60" placeholder="أ" /></label>
-                <button type="submit" class="primary">إضافة</button>
-            </form>
+            var sections = rooms.Where(r => r.GradeLevelId == grade.Id).ToList();
+            var students = sections.Sum(r => r.Students);
+            <details class="grade" open="@(grade.Id == Open)">
+                <summary>
+                    <span class="name">@grade.Name</span>
+                    <span class="badge">@sections.Count @(sections.Count == 1 ? "شعبة" : "شعب")</span>
+                    <span class="count">@students @(grade.Capacity is { } capacity ? $"من {capacity} طالب" : "طالب")</span>
+                    <button class="small" name="AddSectionTo" value="@grade.Id" title="تُضاف الشعبة التالية بالترتيب">إضافة شعبة</button>
+                    <button type="button" class="small" onclick="openForm('new-grade', this)" data-edit="@(Ui.Edit(("Grade.Id", grade.Id), ("Grade.Name", grade.Name), ("Grade.Capacity", grade.Capacity)))">تعديل</button>
+                </summary>
+                @if (sections.Count == 0)
+                {
+                    <p class="muted empty">لا شعب بعد. أضف شعبة من الزر في سطر الصف.</p>
+                }
+                else
+                {
+                    <table class="list inner">
+                        <thead><tr><th>الشعبة</th><th>عدد الطلاب</th><th></th></tr></thead>
+                        <tbody>
+                            @foreach (var room in sections)
+                            {
+                                <tr>
+                                    <td>@grade.Name - @room.Name</td>
+                                    <td>@room.Students</td>
+                                    <td class="actions"><a href="timetable?class=@room.Id">جدول الحصص</a> <button type="button" class="small" onclick="openForm('section', this)" data-edit="@(Ui.Edit(("Section.Id", room.Id), ("Section.Name", room.Name)))">تعديل</button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </details>
         }
-    </div>
+    </form>
+    @if (grades.Count == 0)
+    {
+        <p class="card muted">لا صفوف بعد. أضف أول صف من زر «إضافة صف جديد».</p>
+    }
 
-    <table class="list">
-        <thead><tr><th>المرحلة</th><th>الشعبة</th><th>عدد الطلاب</th></tr></thead>
-        <tbody>
-            @foreach (var grade in grades)
+    <dialog id="new-grade" class="modal" open="@gradeFormOpen">
+        <form class="form @(Grade.Id is null ? null : "editing")" method="post" @formname="add-grade" @onsubmit="AddGradeAsync">
+            <AntiforgeryToken />
+            <h2 data-add="صف جديد" data-edit="تعديل الصف">@(Grade.Id is null ? "صف جديد" : "تعديل الصف")</h2>
+            <input type="hidden" name="Grade.Id" value="@Grade.Id" />
+            @if (error is not null && gradeFormOpen)
             {
-                var classes = rooms.Where(r => r.GradeLevelId == grade.Id).ToList();
-                if (classes.Count == 0)
-                {
-                    <tr><td>@grade.Name</td><td class="muted">لا شعب بعد</td><td></td></tr>
-                }
-                foreach (var room in classes)
-                {
-                    <tr><td>@grade.Name</td><td>@room.Name</td><td>@room.Students</td></tr>
-                }
+                <p class="error" role="alert">@error</p>
             }
-        </tbody>
-    </table>
+            <label>اسم الصف <input name="Grade.Name" value="@Grade.Name" required maxlength="60" placeholder="الصف الرابع" autofocus /></label>
+            <label class="new-only">عدد الشعب <input name="Grade.Sections" value="@Grade.Sections" type="number" min="1" max="@Letters.Length" required dir="ltr" /></label>
+            <label>عدد الطلاب المتوقع في الصف (اختياري) <input name="Grade.Capacity" value="@Grade.Capacity" type="number" min="1" max="5000" dir="ltr" /></label>
+            <p class="muted new-only">الشعب تُسمّى بالترتيب: أ، ب، ج... والطلاب يُسجَّلون بأسمائهم من صفحة الطلاب.</p>
+            <div class="buttons">
+                <button type="submit" class="primary">حفظ</button>
+                <a class="cancel" href="classes" onclick="if (document.getElementById('new-grade').matches(':modal')) { document.getElementById('new-grade').close(); return false; }">إلغاء</a>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="section" class="modal" open="@sectionFormOpen">
+        <form class="form" method="post" @formname="rename-section" @onsubmit="RenameSectionAsync">
+            <AntiforgeryToken />
+            <h2>تعديل اسم الشعبة</h2>
+            @if (error is not null && sectionFormOpen)
+            {
+                <p class="error" role="alert">@error</p>
+            }
+            <input type="hidden" name="Section.Id" value="@Section.Id" />
+            <label>اسم الشعبة <input name="Section.Name" value="@Section.Name" required maxlength="60" autofocus /></label>
+            <div class="buttons">
+                <button type="submit" class="primary">حفظ</button>
+                <a class="cancel" href="classes" onclick="return closeModal(this)">إلغاء</a>
+            </div>
+        </form>
+    </dialog>
 }
 
 @code {
+    /// <summary>The names sections take, in order.</summary>
+    private static readonly string[] Letters = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح", "ط", "ي"];
+
+    /// <summary>The grade to show opened, after a section was added to it.</summary>
+    [SupplyParameterFromQuery(Name = "open")] private Guid? Open { get; set; }
     [SupplyParameterFromForm(Name = "Year", FormName = "add-year")] private NewYear? PostedYear { get; set; }
     private NewYear Year => PostedYear ??= new();
     [SupplyParameterFromForm(Name = "Grade", FormName = "add-grade")] private NewGrade? PostedGrade { get; set; }
     private NewGrade Grade => PostedGrade ??= new();
-    [SupplyParameterFromForm(Name = "Class", FormName = "add-class")] private NewClass? PostedClass { get; set; }
-    private NewClass Class => PostedClass ??= new();
+    [SupplyParameterFromForm(FormName = "rows")] private Guid? AddSectionTo { get; set; }
+    [SupplyParameterFromForm(Name = "Section", FormName = "rename-section")] private SectionName? PostedSection { get; set; }
+    private SectionName Section => PostedSection ??= new();
+
     private AcademicYear? year;
     private List<GradeLevel> grades = [];
     private List<Room> rooms = [];
     private string? error;
+    // The window stays open when what was typed in it is refused.
+    private bool gradeFormOpen, sectionFormOpen;
 
     protected override async Task OnInitializedAsync()
     {
@@ -93,7 +143,7 @@ else
         if (year is null) return;
         grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name).ToListAsync();
         rooms = await Db.ClassRooms.Where(c => c.AcademicYearId == year.Id).OrderBy(c => c.Name)
-            .Select(c => new Room(c.GradeLevelId, c.Name, c.Enrollments.Count)).ToListAsync();
+            .Select(c => new Room(c.Id, c.GradeLevelId, c.Name, c.Enrollments.Count(e => e.Student!.IsActive))).ToListAsync();
     }
 
     private async Task AddYearAsync()
@@ -109,33 +159,66 @@ else
         Navigation.NavigateTo("/classes");
     }
 
+    /// <summary>A grade is added together with its sections.</summary>
     private async Task AddGradeAsync()
     {
+        gradeFormOpen = true;
         var name = Grade.Name?.Trim();
-        if (string.IsNullOrEmpty(name)) { error = "اكتب اسم المرحلة."; return; }
-        if (grades.Any(g => g.Name == name)) { error = "هذه المرحلة موجودة."; return; }
-        Db.GradeLevels.Add(new GradeLevel { Name = name, Order = grades.Count + 1 });
-        await Db.SaveChangesAsync();
-        Navigation.NavigateTo("/classes");
-    }
-
-    private async Task AddClassAsync()
-    {
-        var name = Class.Name?.Trim();
-        // The grade comes from the browser: accept it only if it is one of this school's.
-        if (year is null || string.IsNullOrEmpty(name) || grades.All(g => g.Id != Class.GradeLevelId))
+        if (year is null || string.IsNullOrEmpty(name)) { error = "اكتب اسم الصف."; return; }
+        if (grades.Any(g => g.Name == name && g.Id != Grade.Id)) { error = "هذا الصف موجود."; return; }
+        if (Grade.Sections < 1 || Grade.Sections > Letters.Length) { error = $"عدد الشعب من 1 إلى {Letters.Length}."; return; }
+        if (Grade.Capacity is < 1 or > 5000) { error = "عدد الطلاب المتوقع من 1 إلى 5000، أو اتركه فارغاً."; return; }
+        if (Grade.Id is { } id)
         {
-            error = "اختر المرحلة واكتب اسم الشعبة.";
+            var existing = grades.FirstOrDefault(g => g.Id == id);
+            if (existing is null) { error = "هذا الصف غير موجود."; return; }
+            (existing.Name, existing.Capacity) = (name, Grade.Capacity);
+            await Db.SaveChangesAsync();
+            Navigation.NavigateTo("/classes?open=" + existing.Id);
             return;
         }
-        if (rooms.Any(r => r.GradeLevelId == Class.GradeLevelId && r.Name == name)) { error = "هذه الشعبة موجودة."; return; }
-        Db.ClassRooms.Add(new ClassRoom { AcademicYearId = year.Id, GradeLevelId = Class.GradeLevelId, Name = name });
+        var grade = new GradeLevel { Name = name, Order = grades.Count == 0 ? 1 : grades.Max(g => g.Order) + 1, Capacity = Grade.Capacity };
+        Db.GradeLevels.Add(grade);
+        foreach (var letter in Letters.Take(Grade.Sections))
+            Db.ClassRooms.Add(new ClassRoom { AcademicYearId = year.Id, GradeLevel = grade, Name = letter });
         await Db.SaveChangesAsync();
-        Navigation.NavigateTo("/classes");
+        Navigation.NavigateTo("/classes?open=" + grade.Id);
     }
 
-    private sealed record Room(Guid GradeLevelId, string Name, int Students);
+    private async Task RenameSectionAsync()
+    {
+        sectionFormOpen = true;
+        var name = Section.Name?.Trim();
+        var room = rooms.FirstOrDefault(r => r.Id == Section.Id);
+        if (room is null || string.IsNullOrEmpty(name)) { error = "اكتب اسم الشعبة."; return; }
+        if (rooms.Any(r => r.GradeLevelId == room.GradeLevelId && r.Name == name && r.Id != room.Id)) { error = "في هذا الصف شعبة بهذا الاسم."; return; }
+        var section = await Db.ClassRooms.SingleAsync(c => c.Id == room.Id);
+        section.Name = name;
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/classes?open=" + room.GradeLevelId);
+    }
+
+    /// <summary>The next section of a grade: the first letter it does not have yet.</summary>
+    private async Task AddSectionAsync()
+    {
+        // The grade comes from the browser: accept it only if it is one of this school's.
+        var grade = grades.FirstOrDefault(g => g.Id == AddSectionTo);
+        if (year is null || grade is null) { Navigation.NavigateTo("/classes"); return; }
+        var taken = rooms.Where(r => r.GradeLevelId == grade.Id).Select(r => r.Name).ToHashSet();
+        var letter = Letters.FirstOrDefault(l => !taken.Contains(l));
+        if (letter is null)
+        {
+            error = $"«{grade.Name}» فيه {Letters.Length} شعب، وهذا أقصى عدد.";
+            Open = grade.Id;
+            return;
+        }
+        Db.ClassRooms.Add(new ClassRoom { AcademicYearId = year.Id, GradeLevelId = grade.Id, Name = letter });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/classes?open=" + grade.Id);
+    }
+
+    private sealed record Room(Guid Id, Guid GradeLevelId, string Name, int Students);
     private sealed class NewYear { public string? Name { get; set; } public DateOnly? StartsOn { get; set; } public DateOnly? EndsOn { get; set; } }
-    private sealed class NewGrade { public string? Name { get; set; } }
-    private sealed class NewClass { public Guid GradeLevelId { get; set; } public string? Name { get; set; } }
+    private sealed class SectionName { public Guid Id { get; set; } public string? Name { get; set; } }
+    private sealed class NewGrade { public Guid? Id { get; set; } public string? Name { get; set; } public int Sections { get; set; } = 2; public int? Capacity { get; set; } }
 }

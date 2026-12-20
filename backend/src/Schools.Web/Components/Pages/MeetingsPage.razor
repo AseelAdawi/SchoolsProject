@@ -4,32 +4,10 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الاجتماعات</PageTitle>
-<h1>اجتماعات الإدارة والمعلمين</h1>
-
-<form class="card form" method="post" @formname="add-meeting" @onsubmit="AddAsync">
-    <AntiforgeryToken />
-    <h2>اجتماع جديد</h2>
-    @if (error is not null)
-    {
-        <p class="error" role="alert">@error</p>
-    }
-    <div class="grid">
-        <label>مع
-            <select name="Input.TeacherId">
-                <option value="">كل المعلمين</option>
-                @foreach (var teacher in teachers)
-                {
-                    <option value="@teacher.Id" selected="@(teacher.Id == Input.TeacherId)">@teacher.Label</option>
-                }
-            </select>
-        </label>
-        <label>اليوم <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
-        <label>الساعة <input name="Input.At" value="@Input.At?.ToString("HH:mm")" type="time" dir="ltr" /></label>
-        <label>الموضوع <input name="Input.Topic" value="@Input.Topic" required maxlength="150" /></label>
-    </div>
-    <label>ملاحظات <textarea name="Input.Notes" rows="2" maxlength="2000">@Input.Notes</textarea></label>
-    <button type="submit" class="primary">إضافة</button>
-</form>
+<header class="titled">
+    <h1>اجتماعات الإدارة والمعلمين</h1>
+    <button type="button" class="primary" onclick="openForm('edit', null)">إضافة اجتماع</button>
+</header>
 
 <form method="post" @formname="rows" @onsubmit="RowAsync">
     <AntiforgeryToken />
@@ -61,6 +39,8 @@
                         {
                             <button class="small" name="ConfirmId" value="@row.Id">تأكيد</button>
                         }
+                        <button type="button" class="small" onclick="openForm('edit', this)"
+                                data-edit="@(Ui.Edit(("Input.Id", row.Id), ("Input.TeacherId", row.TeacherId), ("Input.Day", row.Day), ("Input.At", row.At), ("Input.Topic", row.Topic), ("Input.Notes", row.Notes)))">تعديل</button>
                         <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الاجتماع؟')">حذف</button>
                     </td>
                 </tr>
@@ -73,37 +53,74 @@
     <p class="muted">لا توجد اجتماعات بعد.</p>
 }
 
+<dialog id="edit" class="modal wide" open="@open">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="save" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة اجتماع" data-edit="تعديل الاجتماع">@(Input.Id is null ? "إضافة اجتماع" : "تعديل الاجتماع")</h2>
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        <label>الموضوع <input name="Input.Topic" value="@Input.Topic" required maxlength="150" autofocus /></label>
+        <div class="grid two">
+            <label>مع
+                <select name="Input.TeacherId">
+                    <option value="">كل المعلمين</option>
+                    @foreach (var teacher in teachers)
+                    {
+                        <option value="@teacher.Id" selected="@(teacher.Id == Input.TeacherId)">@teacher.Label</option>
+                    }
+                </select>
+            </label>
+            <label>اليوم <input name="Input.Day" value="@Input.Day.Field()" type="date" required /></label>
+            <label>الساعة (يصل تذكير قبلها بنصف ساعة) <input name="Input.At" value="@Input.At?.ToString("HH:mm")" type="time" dir="ltr" /></label>
+        </div>
+        <label>ملاحظات <textarea name="Input.Notes" rows="2" maxlength="2000">@Input.Notes</textarea></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="meetings" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
-    [SupplyParameterFromForm(Name = "Input", FormName = "add-meeting")] private NewMeeting? PostedInput { get; set; }
-    private NewMeeting Input => PostedInput ??= new() { Day = Ui.Today };
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromForm(Name = "Input", FormName = "save")] private Form? PostedInput { get; set; }
+    private Form Input => PostedInput ??= new() { Day = Ui.Today };
     [SupplyParameterFromForm(FormName = "rows")] private Guid? ConfirmId { get; set; }
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
 
     private List<Option> teachers = [];
     private List<Row> rows = [];
     private string? error;
+    private bool open;
 
     protected override async Task OnInitializedAsync()
     {
         teachers = await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName).Select(t => new Option(t.Id, t.FullName)).ToListAsync();
         rows = await Db.StaffMeetings.OrderByDescending(m => m.Day).ThenBy(m => m.At).Take(120)
-            .Select(m => new Row(m.Id, m.Day, m.At, m.Topic, m.Notes, m.Teacher == null ? null : m.Teacher.FullName, m.Confirmed))
+            .Select(m => new Row(m.Id, m.Day, m.At, m.Topic, m.Notes, m.TeacherId, m.Teacher == null ? null : m.Teacher.FullName, m.Confirmed))
             .ToListAsync();
     }
 
-    private async Task AddAsync()
+    private async Task SaveAsync()
     {
+        open = true;
         // The teacher comes from the browser: accept them only if they are this school's.
         if (string.IsNullOrWhiteSpace(Input.Topic) || Input.Day is null || (Input.TeacherId is { } teacher && teachers.All(t => t.Id != teacher)))
         {
             error = "اكتب موضوع الاجتماع واختر اليوم.";
             return;
         }
-        Db.StaffMeetings.Add(new StaffMeeting
-        {
-            TeacherId = Input.TeacherId, Day = Input.Day.Value, At = Input.At, Topic = Input.Topic.Trim(),
-            Notes = string.IsNullOrWhiteSpace(Input.Notes) ? null : Input.Notes.Trim(),
-        });
+        var meeting = Input.Id is { } id ? await Db.StaffMeetings.SingleOrDefaultAsync(m => m.Id == id) : null;
+        var isNew = meeting is null;
+        if (isNew) Db.StaffMeetings.Add(meeting = new StaffMeeting { Topic = "" });
+        // A meeting moved to another time is reminded of again.
+        if (!isNew && (meeting!.Day != Input.Day || meeting.At != Input.At)) meeting.ReminderSent = false;
+        (meeting!.TeacherId, meeting.Day, meeting.At, meeting.Topic) = (Input.TeacherId, Input.Day.Value, Input.At, Input.Topic.Trim());
+        meeting.Notes = string.IsNullOrWhiteSpace(Input.Notes) ? null : Input.Notes.Trim();
+        if (isNew) await Notifications.MeetingAsync(Db, Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!), meeting);
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/meetings");
     }
@@ -113,17 +130,26 @@
         var meeting = await Db.StaffMeetings.SingleOrDefaultAsync(m => m.Id == (ConfirmId ?? DeleteId));
         if (meeting is not null)
         {
-            if (ConfirmId is not null) meeting.Confirmed = true;
-            else Db.StaffMeetings.Remove(meeting);
+            if (ConfirmId is not null)
+            {
+                meeting.Confirmed = true;
+                await Notifications.MeetingAsync(Db, meeting.SchoolId, meeting);
+            }
+            else
+            {
+                Db.Notifications.RemoveRange(await Db.Notifications.Where(n => n.SourceId == meeting.Id).ToListAsync());
+                Db.StaffMeetings.Remove(meeting);
+            }
             await Db.SaveChangesAsync();
         }
         Navigation.NavigateTo("/meetings");
     }
 
-    private sealed record Row(Guid Id, DateOnly Day, TimeOnly? At, string Topic, string? Notes, string? Teacher, bool Confirmed);
+    private sealed record Row(Guid Id, DateOnly Day, TimeOnly? At, string Topic, string? Notes, Guid? TeacherId, string? Teacher, bool Confirmed);
 
-    private sealed class NewMeeting
+    private sealed class Form
     {
+        public Guid? Id { get; set; }
         public Guid? TeacherId { get; set; }
         public DateOnly? Day { get; set; }
         public TimeOnly? At { get; set; }

@@ -4,51 +4,10 @@
 @inject NavigationManager Navigation
 
 <PageTitle>المستلزمات</PageTitle>
-<h1>مستلزمات المدرسة</h1>
-
-@if (error is not null)
-{
-    <p class="error" role="alert">@error</p>
-}
-
-<div class="columns">
-    <form class="card form" method="post" @formname="add-item" @onsubmit="AddItemAsync">
-        <AntiforgeryToken />
-        <h2>صنف جديد</h2>
-        <label>الاسم <input name="Item.Name" value="@Item.Name" required maxlength="100" placeholder="ورق تصوير A4" /></label>
-        <label>الوحدة <input name="Item.Unit" value="@Item.Unit" maxlength="30" placeholder="رزمة" /></label>
-        <label>الكمية الموجودة الآن <input name="Item.Quantity" value="@Item.Quantity.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
-        <label>نبّهني إذا نزلت الكمية إلى <input name="Item.ReorderBelow" value="@Item.ReorderBelow.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
-        <button type="submit" class="primary">إضافة</button>
-    </form>
-
-    @if (items.Count > 0)
-    {
-        <form class="card form" method="post" @formname="move" @onsubmit="MoveAsync">
-            <AntiforgeryToken />
-            <h2>وارد أو منصرف</h2>
-            <label>الصنف
-                <select name="Move.ItemId" required>
-                    @foreach (var item in items)
-                    {
-                        <option value="@item.Id" selected="@(item.Id == Move.ItemId)">@item.Name</option>
-                    }
-                </select>
-            </label>
-            <label>الحركة
-                <select name="Move.Direction">
-                    <option value="1" selected="@(Move.Direction == 1)">وارد (شراء أو استلام)</option>
-                    <option value="-1" selected="@(Move.Direction == -1)">منصرف (استهلاك أو تسليم)</option>
-                </select>
-            </label>
-            <label>الكمية <input name="Move.Amount" value="@Move.Amount.Field()" type="number" min="0.01" step="0.01" required dir="ltr" /></label>
-            <label>سعر الوحدة (للوارد) <input name="Move.UnitCost" value="@Move.UnitCost.Field()" type="number" min="0" step="0.01" dir="ltr" /></label>
-            <label>التاريخ <input name="Move.Day" value="@Move.Day.Field()" type="date" required /></label>
-            <label>ملاحظة <input name="Move.Note" value="@Move.Note" maxlength="200" /></label>
-            <button type="submit" class="primary">تسجيل</button>
-        </form>
-    }
-</div>
+<header class="titled">
+    <h1>مستلزمات المدرسة</h1>
+    <button type="button" class="primary" onclick="openForm('edit', null)">إضافة صنف</button>
+</header>
 
 <form method="post" @formname="rows" @onsubmit="DeleteAsync">
     <AntiforgeryToken />
@@ -69,7 +28,12 @@
                             <span class="badge ok">متوفر</span>
                         }
                     </td>
-                    <td class="actions"><button class="danger" name="DeleteId" value="@item.Id" onclick="return confirm('حذف الصنف مع كل حركاته؟')">حذف</button></td>
+                    <td class="actions">
+                        <button type="button" class="small" onclick="openForm('move', this)" data-edit="@(Ui.Edit(("Move.ItemId", item.Id)))">وارد / منصرف</button>
+                        <button type="button" class="small" onclick="openForm('edit', this)"
+                                data-edit="@(Ui.Edit(("Item.Id", item.Id), ("Item.Name", item.Name), ("Item.Unit", item.Unit), ("Item.ReorderBelow", item.ReorderBelow), ("Item.Quantity", item.Quantity)))">تعديل</button>
+                        <button class="danger" name="DeleteId" value="@item.Id" onclick="return confirm('حذف الصنف مع كل حركاته؟')">حذف</button>
+                    </td>
                 </tr>
             }
         </tbody>
@@ -98,9 +62,63 @@
     </table>
 }
 
+<dialog id="edit" class="modal" open="@(open == "edit")">
+    <form class="form @(Item.Id is null ? null : "editing")" method="post" @formname="save-item" @onsubmit="SaveItemAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة صنف" data-edit="تعديل الصنف">@(Item.Id is null ? "إضافة صنف" : "تعديل الصنف")</h2>
+        @if (error is not null && open == "edit")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Item.Id" value="@Item.Id" />
+        <label>الاسم <input name="Item.Name" value="@Item.Name" required maxlength="100" placeholder="ورق تصوير A4" autofocus /></label>
+        <label>الوحدة <input name="Item.Unit" value="@Item.Unit" maxlength="30" placeholder="رزمة" /></label>
+        <label class="new-only">الكمية الموجودة الآن <input name="Item.Quantity" value="@Item.Quantity.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+        <label>نبّهني إذا نزلت الكمية إلى <input name="Item.ReorderBelow" value="@Item.ReorderBelow.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+        <p class="muted">كمية صنف موجود تتغير بتسجيل وارد أو منصرف، لا من هنا.</p>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="supplies" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="move" class="modal" open="@(open == "move")">
+    <form class="form" method="post" @formname="move" @onsubmit="MoveAsync">
+        <AntiforgeryToken />
+        <h2>وارد أو منصرف</h2>
+        @if (error is not null && open == "move")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>الصنف
+            <select name="Move.ItemId" required>
+                @foreach (var item in items)
+                {
+                    <option value="@item.Id" selected="@(item.Id == Move.ItemId)">@item.Name (الموجود @item.Quantity.Money())</option>
+                }
+            </select>
+        </label>
+        <label>الحركة
+            <select name="Move.Direction">
+                <option value="1" selected="@(Move.Direction == 1)">وارد (شراء أو استلام)</option>
+                <option value="-1" selected="@(Move.Direction == -1)">منصرف (استهلاك أو تسليم)</option>
+            </select>
+        </label>
+        <label>الكمية <input name="Move.Amount" value="@Move.Amount.Field()" type="number" min="0.01" step="0.01" required dir="ltr" autofocus /></label>
+        <label>سعر الوحدة (للوارد) <input name="Move.UnitCost" value="@Move.UnitCost.Field()" type="number" min="0" step="0.01" dir="ltr" /></label>
+        <label>التاريخ <input name="Move.Day" value="@Move.Day.Field()" type="date" required /></label>
+        <label>ملاحظة <input name="Move.Note" value="@Move.Note" maxlength="200" /></label>
+        <div class="buttons">
+            <button type="submit" class="primary">تسجيل</button>
+            <a class="cancel" href="supplies" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
-    [SupplyParameterFromForm(Name = "Item", FormName = "add-item")] private NewItem? PostedItem { get; set; }
-    private NewItem Item => PostedItem ??= new() { Quantity = 0, ReorderBelow = 0 };
+    [SupplyParameterFromForm(Name = "Item", FormName = "save-item")] private ItemForm? PostedItem { get; set; }
+    private ItemForm Item => PostedItem ??= new() { Quantity = 0, ReorderBelow = 0 };
     [SupplyParameterFromForm(Name = "Move", FormName = "move")] private NewMove? PostedMove { get; set; }
     private NewMove Move => PostedMove ??= new() { Day = Ui.Today };
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
@@ -108,6 +126,8 @@
     private List<SupplyItem> items = [];
     private List<Movement> movements = [];
     private string? error;
+    /// <summary>The window to show again when what was entered in it is refused.</summary>
+    private string? open;
 
     protected override async Task OnInitializedAsync()
     {
@@ -116,29 +136,36 @@
             .Select(m => new Movement(m.Day, m.SupplyItem!.Name, m.Change, m.UnitCost, m.Note)).ToListAsync();
     }
 
-    private async Task AddItemAsync()
+    private async Task SaveItemAsync()
     {
+        open = "edit";
         var name = Item.Name?.Trim();
-        if (string.IsNullOrEmpty(name) || Item.Quantity is not >= 0 || Item.ReorderBelow is not >= 0)
+        var existing = Item.Id is { } id ? items.FirstOrDefault(i => i.Id == id) : null;
+        if (string.IsNullOrEmpty(name) || Item.ReorderBelow is not >= 0 || (existing is null && Item.Quantity is not >= 0))
         {
             error = "اكتب اسم الصنف والكمية وحد التنبيه.";
             return;
         }
-        if (items.Any(i => i.Name == name)) { error = "هذا الصنف موجود."; return; }
-        var item = new SupplyItem
+        if (items.Any(i => i.Name == name && i != existing)) { error = "هذا الصنف موجود."; return; }
+        var unit = string.IsNullOrWhiteSpace(Item.Unit) ? null : Item.Unit.Trim();
+        if (existing is not null)
         {
-            Name = name, Unit = string.IsNullOrWhiteSpace(Item.Unit) ? null : Item.Unit.Trim(),
-            Quantity = Item.Quantity.Value, ReorderBelow = Item.ReorderBelow.Value,
-        };
-        Db.SupplyItems.Add(item);
-        if (item.Quantity > 0)
-            Db.SupplyMovements.Add(new SupplyMovement { SupplyItem = item, Change = item.Quantity, Day = Ui.Today, Note = "رصيد افتتاحي" });
+            (existing.Name, existing.Unit, existing.ReorderBelow) = (name, unit, Item.ReorderBelow.Value);
+        }
+        else
+        {
+            var item = new SupplyItem { Name = name, Unit = unit, Quantity = Item.Quantity!.Value, ReorderBelow = Item.ReorderBelow.Value };
+            Db.SupplyItems.Add(item);
+            if (item.Quantity > 0)
+                Db.SupplyMovements.Add(new SupplyMovement { SupplyItem = item, Change = item.Quantity, Day = Ui.Today, Note = "رصيد افتتاحي" });
+        }
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/supplies");
     }
 
     private async Task MoveAsync()
     {
+        open = "move";
         var item = items.FirstOrDefault(i => i.Id == Move.ItemId);
         if (item is null || Move.Amount is not > 0 || Move.Day is null || Move.Direction is not (1 or -1) || Move.UnitCost < 0)
         {
@@ -171,7 +198,15 @@
     }
 
     private sealed record Movement(DateOnly Day, string Item, decimal Change, decimal? UnitCost, string? Note);
-    private sealed class NewItem { public string? Name { get; set; } public string? Unit { get; set; } public decimal? Quantity { get; set; } public decimal? ReorderBelow { get; set; } }
+
+    private sealed class ItemForm
+    {
+        public Guid? Id { get; set; }
+        public string? Name { get; set; }
+        public string? Unit { get; set; }
+        public decimal? Quantity { get; set; }
+        public decimal? ReorderBelow { get; set; }
+    }
 
     private sealed class NewMove
     {

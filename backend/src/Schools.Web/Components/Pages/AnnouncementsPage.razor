@@ -4,38 +4,10 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الإعلانات</PageTitle>
-<h1>الإعلانات</h1>
-
-<form class="card form" method="post" @formname="add-announcement" @onsubmit="AddAsync">
-    <AntiforgeryToken />
-    <h2>إعلان جديد</h2>
-    @if (error is not null)
-    {
-        <p class="error" role="alert">@error</p>
-    }
-    <div class="grid">
-        <label>موجَّه إلى
-            <select name="Input.Audience">
-                @foreach (var audience in Enum.GetValues<Audience>())
-                {
-                    <option value="@((int)audience)" selected="@((int)audience == Input.Audience)">@audience.Name()</option>
-                }
-            </select>
-        </label>
-        <label>النطاق
-            <select name="Input.ClassRoomId">
-                <option value="">كل المدرسة</option>
-                @foreach (var room in rooms)
-                {
-                    <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
-                }
-            </select>
-        </label>
-    </div>
-    <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" /></label>
-    <label>نص الإعلان <textarea name="Input.Body" rows="4" required maxlength="4000">@Input.Body</textarea></label>
-    <button type="submit" class="primary">نشر</button>
-</form>
+<header class="titled">
+    <h1>الإعلانات</h1>
+    <button type="button" class="primary" onclick="openForm('edit', null)">إضافة إعلان</button>
+</header>
 
 <form method="post" @formname="rows" @onsubmit="DeleteAsync">
     <AntiforgeryToken />
@@ -44,7 +16,11 @@
         <article class="card notice">
             <header>
                 <h2>@row.Title</h2>
-                <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الإعلان؟')">حذف</button>
+                <span>
+                    <button type="button" class="small" onclick="openForm('edit', this)"
+                            data-edit="@(Ui.Edit(("Input.Id", row.Id), ("Input.Title", row.Title), ("Input.Body", row.Body), ("Input.Audience", row.Audience), ("Input.ClassRoomId", row.ClassRoomId)))">تعديل</button>
+                    <button class="danger" name="DeleteId" value="@row.Id" onclick="return confirm('حذف هذا الإعلان؟')">حذف</button>
+                </span>
             </header>
             <p class="muted"><span class="badge">@row.Audience.Name()</span> @(row.Class ?? "كل المدرسة") · @row.PublishedOn.Show()</p>
             <p class="body">@row.Body</p>
@@ -53,29 +29,70 @@
 </form>
 @if (rows.Count == 0)
 {
-    <p class="muted">لا توجد إعلانات بعد.</p>
+    <p class="card muted">لا توجد إعلانات بعد.</p>
 }
 
+<dialog id="edit" class="modal wide" open="@open">
+    <form class="form @(Input.Id is null ? null : "editing")" method="post" @formname="save" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة إعلان" data-edit="تعديل الإعلان">@(Input.Id is null ? "إضافة إعلان" : "تعديل الإعلان")</h2>
+        @if (error is not null)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.Id" value="@Input.Id" />
+        <div class="grid two">
+            <label>موجَّه إلى
+                <select name="Input.Audience">
+                    @foreach (var audience in Enum.GetValues<Audience>())
+                    {
+                        <option value="@((int)audience)" selected="@((int)audience == Input.Audience)">@audience.Name()</option>
+                    }
+                </select>
+            </label>
+            <label>النطاق
+                <select name="Input.ClassRoomId">
+                    <option value="">كل المدرسة</option>
+                    @foreach (var room in rooms)
+                    {
+                        <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@room.Label</option>
+                    }
+                </select>
+            </label>
+        </div>
+        <label>العنوان <input name="Input.Title" value="@Input.Title" required maxlength="150" autofocus /></label>
+        <label>نص الإعلان <textarea name="Input.Body" rows="4" required maxlength="4000">@Input.Body</textarea></label>
+        <p class="muted new-only">يصل إشعار به إلى من يخصّهم فور نشره.</p>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="announcements" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
-    [SupplyParameterFromForm(Name = "Input", FormName = "add-announcement")] private NewAnnouncement? PostedInput { get; set; }
-    private NewAnnouncement Input => PostedInput ??= new();
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromForm(Name = "Input", FormName = "save")] private Form? PostedInput { get; set; }
+    private Form Input => PostedInput ??= new();
     [SupplyParameterFromForm(FormName = "rows")] private Guid? DeleteId { get; set; }
 
     private List<Option> rooms = [];
     private List<Row> rows = [];
     private string? error;
+    private bool open;
 
     protected override async Task OnInitializedAsync()
     {
         rooms = await Db.CurrentClassesAsync();
         rows = await Db.Announcements.OrderByDescending(a => a.PublishedOn).ThenByDescending(a => a.CreatedAt).Take(100)
-            .Select(a => new Row(a.Id, a.Title, a.Body, a.Audience, a.PublishedOn,
+            .Select(a => new Row(a.Id, a.Title, a.Body, a.Audience, a.PublishedOn, a.ClassRoomId,
                 a.ClassRoom == null ? null : a.ClassRoom.GradeLevel!.Name + " - " + a.ClassRoom.Name))
             .ToListAsync();
     }
 
-    private async Task AddAsync()
+    private async Task SaveAsync()
     {
+        open = true;
         // The class comes from the browser: accept it only if it is one of this school's.
         if (string.IsNullOrWhiteSpace(Input.Title) || string.IsNullOrWhiteSpace(Input.Body)
             || !Enum.IsDefined((Audience)Input.Audience) || (Input.ClassRoomId is { } room && rooms.All(r => r.Id != room)))
@@ -83,26 +100,30 @@
             error = "اكتب عنوان الإعلان ونصه.";
             return;
         }
-        Db.Announcements.Add(new Announcement
-        {
-            Title = Input.Title.Trim(), Body = Input.Body.Trim(), Audience = (Audience)Input.Audience,
-            ClassRoomId = Input.ClassRoomId, PublishedOn = Ui.Today,
-        });
+        var announcement = Input.Id is { } id ? await Db.Announcements.SingleOrDefaultAsync(a => a.Id == id) : null;
+        var isNew = announcement is null;
+        if (isNew) Db.Announcements.Add(announcement = new Announcement { Title = "", Body = "", PublishedOn = Ui.Today });
+        (announcement!.Title, announcement.Body, announcement.Audience, announcement.ClassRoomId) =
+            (Input.Title.Trim(), Input.Body.Trim(), (Audience)Input.Audience, Input.ClassRoomId);
+        // People are told once, when it is published; a correction does not ring their phones again.
+        if (isNew) await Notifications.AnnounceAsync(Db, Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!), announcement);
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/announcements");
     }
 
     private async Task DeleteAsync()
     {
+        Db.Notifications.RemoveRange(await Db.Notifications.Where(n => n.SourceId == DeleteId).ToListAsync());
         Db.Announcements.RemoveRange(await Db.Announcements.Where(a => a.Id == DeleteId).ToListAsync());
         await Db.SaveChangesAsync();
         Navigation.NavigateTo("/announcements");
     }
 
-    private sealed record Row(Guid Id, string Title, string Body, Audience Audience, DateOnly PublishedOn, string? Class);
+    private sealed record Row(Guid Id, string Title, string Body, Audience Audience, DateOnly PublishedOn, Guid? ClassRoomId, string? Class);
 
-    private sealed class NewAnnouncement
+    private sealed class Form
     {
+        public Guid? Id { get; set; }
         public int Audience { get; set; }
         public Guid? ClassRoomId { get; set; }
         public string? Title { get; set; }
