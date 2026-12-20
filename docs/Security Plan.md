@@ -4,6 +4,8 @@ Status: baseline and production hardening plan
 Version: 0.1
 Date: 2026-12-20
 
+The actionable, test-by-test rollout is in Security Execution Plan.md. This document defines the security policy; that document defines the order of implementation and release gates.
+
 ## Security objective
 
 Ghiras handles student identity and education data, guardian relationships, teacher evaluations, complaints, and salary information. The primary security objective is to prevent cross-school access and unauthorized role actions while keeping credentials and production data protected.
@@ -11,6 +13,8 @@ Ghiras handles student identity and education data, guardian relationships, teac
 The security model is currently application-centric. It needs operational controls, secure mobile storage, monitoring, and a release checklist before production.
 
 ## Current controls
+
+The dependency audit initially found vulnerable .NET packages in the resolved local graph. After restore, the project resolves the fixed .NET 10.0.16 line and an explicit Microsoft.Bcl.Cryptography 10.0.16 reference; the current audit reports no vulnerable packages. The audit must remain part of CI because a clean result is time-dependent.
 
 ### Authentication
 

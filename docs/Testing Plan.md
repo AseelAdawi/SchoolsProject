@@ -8,6 +8,8 @@ Date: 2026-12-20
 
 Tests must protect the two highest-risk contracts: a user sees only permitted school data, and each client can complete its supported workflow when the API returns valid or invalid input. Every new feature should add the smallest useful test at the correct layer and at least one authorization/isolation case.
 
+The security-specific execution order, test purpose, and release gates are maintained in Security Execution Plan.md.
+
 ## Current test assets
 
 ### Backend
