@@ -58,6 +58,7 @@ builder.Services.AddAuthorization();
 // On a developer's machine the app also runs in a browser, from another address.
 builder.Services.AddCors(o => o.AddPolicy("apps", p => p.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod()));
 builder.Services.AddSingleton(new ApiTokens(jwtKey));
+builder.Services.AddHostedService<ReminderService>();
 
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddRazorComponents();
@@ -87,6 +88,13 @@ app.MapApi();
 if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing") || args.Contains("--migrate"))
     await Startup.MigrateAndSeedAsync(app.Services, app.Configuration);
 if (args.Contains("--migrate")) return;
+// A whole school to try things with; never on a real installation.
+if (args.Contains("--seed-demo"))
+{
+    if (!app.Environment.IsDevelopment()) throw new InvalidOperationException("--seed-demo is for a developer's machine only.");
+    await DemoSeed.RunAsync(app.Services);
+    return;
+}
 
 app.Run();
 

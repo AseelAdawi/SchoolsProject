@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Schools.Domain;
 using Schools.Infrastructure;
+using Schools.Web;
 
 namespace Schools.Tests;
 
@@ -248,6 +249,7 @@ public class SchoolIsolationTests(TestApp app) : IClassFixture<TestApp>
         var lessons = await teacher.GetFromJsonAsync<JsonElement>("/api/teacher/timetable");
         Assert.Equal(1, lessons.GetArrayLength());
         Assert.Equal("Maths C", lessons[0].GetProperty("subject").GetString());
+        Assert.Matches("^#[0-9A-F]{6}$", lessons[0].GetProperty("color").GetString());
         var subjects = await teacher.GetFromJsonAsync<JsonElement>("/api/teacher/subjects");
         Assert.Equal(1, subjects.GetArrayLength());
         Assert.Equal(2, subjects[0].GetProperty("students").GetArrayLength());
@@ -327,6 +329,124 @@ public class SchoolIsolationTests(TestApp app) : IClassFixture<TestApp>
         Assert.Equal(["For teachers only"], (await teacher.GetFromJsonAsync<JsonElement>("/api/announcements")).EnumerateArray().Select(x => x.GetProperty("title").GetString()));
     }
 
+    [Fact]
+    public async Task Each_person_is_told_once_about_what_is_for_them_and_again_half_an_hour_before_a_meeting()
+    {
+        // School D: two teachers, a parent with a child in class A and another with a child in class B.
+        var school = new School { Name = "School D" };
+        var year = new AcademicYear { SchoolId = school.Id, Name = "2026/2027", StartsOn = new(2026, 9, 1), EndsOn = new(2027, 6, 30), IsCurrent = true };
+        var grade = new GradeLevel { SchoolId = school.Id, Name = "Grade 3", Order = 3 };
+        var roomA = new ClassRoom { SchoolId = school.Id, AcademicYear = year, GradeLevel = grade, Name = "A" };
+        var roomB = new ClassRoom { SchoolId = school.Id, AcademicYear = year, GradeLevel = grade, Name = "B" };
+        var first = new Teacher { SchoolId = school.Id, FullName = "First teacher" };
+        var second = new Teacher { SchoolId = school.Id, FullName = "Second teacher" };
+        var parentA = new Guardian { SchoolId = school.Id, FullName = "Parent A" };
+        var parentB = new Guardian { SchoolId = school.Id, FullName = "Parent B" };
+        await using (var db = app.Db(FixedTenant.Platform))
+        {
+            db.Schools.Add(school);
+            await db.SaveChangesAsync();
+        }
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<AppUser>>();
+            async Task<Guid> AddUserAsync(string email, string role)
+            {
+                var user = new AppUser { UserName = email, Email = email, FullName = email, SchoolId = school.Id };
+                Assert.True((await users.CreateAsync(user, "password-1")).Succeeded);
+                await users.AddToRoleAsync(user, role);
+                return user.Id;
+            }
+            await AddUserAsync("admin-d@test.local", Roles.SchoolAdmin);
+            first.UserId = await AddUserAsync("first-d@test.local", Roles.Teacher);
+            second.UserId = await AddUserAsync("second-d@test.local", Roles.Teacher);
+            parentA.UserId = await AddUserAsync("parent-a-d@test.local", Roles.Guardian);
+            parentB.UserId = await AddUserAsync("parent-b-d@test.local", Roles.Guardian);
+        }
+        var childA = new Student { SchoolId = school.Id, FullName = "Child A" };
+        var childB = new Student { SchoolId = school.Id, FullName = "Child B" };
+        await using (var db = app.Db(FixedTenant.Platform))
+        {
+            db.AddRange(first, second,
+                new Enrollment { SchoolId = school.Id, Student = childA, ClassRoom = roomA },
+                new Enrollment { SchoolId = school.Id, Student = childB, ClassRoom = roomB },
+                new StudentGuardian { SchoolId = school.Id, Student = childA, Guardian = parentA },
+                new StudentGuardian { SchoolId = school.Id, Student = childB, Guardian = parentB });
+            await db.SaveChangesAsync();
+        }
+        async Task<HttpClient> AsAsync(string email)
+        {
+            var client = app.CreateClient();
+            await SignInAsync(client, email);
+            return client;
+        }
+        var admin = await AsAsync("admin-d@test.local");
+        var teacher = await AsAsync("first-d@test.local");
+        var other = await AsAsync("second-d@test.local");
+        var mother = await AsAsync("parent-a-d@test.local");
+        var father = await AsAsync("parent-b-d@test.local");
+        // The titles of what a person has been told, oldest first.
+        static async Task<List<string>> ToldAsync(HttpClient client) =>
+            (await client.GetFromJsonAsync<JsonElement>("/api/notifications")).GetProperty("items").EnumerateArray()
+                .Select(n => n.GetProperty("title").GetString()!).Reverse().ToList();
+        var meetingDay = DateOnly.FromDateTime(DateTime.Now).AddDays(3);
+
+        // A meeting with one teacher is for that teacher; a meeting with all is for both.
+        var one = await admin.PostAsJsonAsync("/api/meetings", new { teacherId = first.Id, day = meetingDay, at = "10:00:00", topic = "Plan" });
+        var meetingId = Guid.Parse((await one.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!);
+        await admin.PostAsJsonAsync("/api/meetings", new { day = meetingDay, at = "13:00:00", topic = "Staff" });
+        Assert.Equal(["اجتماع مع الإدارة: Plan", "اجتماع مع الإدارة: Staff"], await ToldAsync(teacher));
+        Assert.Equal(["اجتماع مع الإدارة: Staff"], await ToldAsync(other));
+
+        // A teacher's request goes to the administration; confirming it goes back to that teacher.
+        var asked = await other.PostAsJsonAsync("/api/meetings", new { day = meetingDay, at = "09:00:00", topic = "Books" });
+        var askedId = (await asked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString();
+        Assert.Equal(["طلب اجتماع من Second teacher: Books"], await ToldAsync(admin));
+        Assert.Single(await ToldAsync(other));
+        await admin.PostAsync($"/api/meetings/{askedId}/confirm", null);
+        await admin.PostAsync($"/api/meetings/{askedId}/confirm", null);
+        Assert.Equal(["اجتماع مع الإدارة: Staff", "تم تأكيد اجتماعك: Books"], await ToldAsync(other));
+
+        // Announcements and events, as the dashboard sends them: teachers' are not parents', and a class's are its parents'.
+        await using (var db = app.Db(new FixedTenant(school.Id)))
+        {
+            var forTeachers = new Announcement { Title = "Teachers only", Body = "x", Audience = Audience.Teachers, PublishedOn = meetingDay };
+            var forClassA = new Announcement { Title = "Class A parents", Body = "x", Audience = Audience.Guardians, ClassRoomId = roomA.Id, PublishedOn = meetingDay };
+            var trip = new SchoolEvent { Kind = EventKind.Activity, Title = "Trip", StartsOn = meetingDay };
+            var parentsMeeting = new SchoolEvent { Kind = EventKind.Meeting, Title = "Parents evening", StartsOn = meetingDay, At = new(17, 0), ClassRoomId = roomB.Id };
+            db.AddRange(forTeachers, forClassA, trip, parentsMeeting);
+            await Notifications.AnnounceAsync(db, school.Id, forTeachers);
+            await Notifications.AnnounceAsync(db, school.Id, forClassA);
+            await Notifications.EventAsync(db, school.Id, trip);
+            await Notifications.EventAsync(db, school.Id, parentsMeeting);
+            await db.SaveChangesAsync();
+        }
+        Assert.Equal(["Class A parents", "نشاط: Trip"], (await ToldAsync(mother)).Order());
+        Assert.Equal(["اجتماع: Parents evening", "نشاط: Trip"], (await ToldAsync(father)).Order());
+        Assert.Contains("Teachers only", await ToldAsync(teacher));
+        Assert.DoesNotContain("Class A parents", await ToldAsync(teacher));
+
+        // The reminder: nothing 40 minutes before, one at 25 minutes before, and never a second.
+        await using (var platform = app.Db(FixedTenant.Platform))
+        {
+            Assert.Equal(0, await Notifications.SendRemindersAsync(platform, meetingDay.ToDateTime(new(9, 20))));
+            Assert.Equal(1, await Notifications.SendRemindersAsync(platform, meetingDay.ToDateTime(new(9, 35))));
+            Assert.Equal(0, await Notifications.SendRemindersAsync(platform, meetingDay.ToDateTime(new(9, 40))));
+            Assert.Equal(1, await Notifications.SendRemindersAsync(platform, meetingDay.ToDateTime(new(16, 45))));
+        }
+        Assert.Equal(1, (await ToldAsync(teacher)).Count(t => t == "بعد نصف ساعة: Plan"));
+        Assert.DoesNotContain("بعد نصف ساعة: Plan", await ToldAsync(other));
+        Assert.Contains("بعد نصف ساعة: Parents evening", await ToldAsync(father));
+        Assert.DoesNotContain("بعد نصف ساعة: Parents evening", await ToldAsync(mother));
+
+        // Reading clears the count; removing a meeting removes what was said about it.
+        Assert.True((await teacher.GetFromJsonAsync<JsonElement>("/api/notifications")).GetProperty("unread").GetInt32() >= 4);
+        await teacher.PostAsync("/api/notifications/read", null);
+        Assert.Equal(0, (await teacher.GetFromJsonAsync<JsonElement>("/api/notifications")).GetProperty("unread").GetInt32());
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.DeleteAsync($"/api/meetings/{meetingId}")).StatusCode);
+        Assert.DoesNotContain(await ToldAsync(teacher), t => t.EndsWith(": Plan"));
+    }
+
     /// <summary>Signs the client in and returns what /api/me says about the user.</summary>
     private static async Task<JsonElement> SignInAsync(HttpClient client, string email)
     {
@@ -335,5 +455,24 @@ public class SchoolIsolationTests(TestApp app) : IClassFixture<TestApp>
         var token = (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await client.GetFromJsonAsync<JsonElement>("/api/me");
+    }
+}
+
+public class DemoSchoolTests
+{
+    [Fact]
+    public void The_demo_timetable_has_nobody_in_two_places_and_gives_each_teacher_20_or_21_lessons()
+    {
+        var lessons = DemoSeed.Timetable(rooms: 6);
+        Assert.Equal(6 * 17, lessons.Count);
+        // A class has one lesson in a period, and a subject at most once a day.
+        Assert.Equal(lessons.Count, lessons.Select(l => (l.Room, l.Day, l.Period)).Distinct().Count());
+        Assert.Equal(lessons.Count, lessons.Select(l => (l.Room, l.Subject, l.Day)).Distinct().Count());
+        // A teacher is in one class in a period.
+        var byTeacher = lessons.Select(l => (Teacher: DemoSeed.TeacherOf(l.Subject, l.Room), l.Day, l.Period)).ToList();
+        Assert.Equal(byTeacher.Count, byTeacher.Distinct().Count());
+        Assert.Equal([20, 21, 21, 20, 20], Enumerable.Range(0, 5).Select(t => byTeacher.Count(l => l.Teacher == t)));
+        Assert.All(lessons, l => Assert.InRange(l.Period, 1, 5));
+        Assert.All(lessons, l => Assert.InRange(l.Day, 0, 4));
     }
 }

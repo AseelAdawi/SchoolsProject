@@ -48,6 +48,7 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
     public DbSet<SchoolEvent> SchoolEvents => Set<SchoolEvent>();
     public DbSet<RadioTopic> RadioTopics => Set<RadioTopic>();
     public DbSet<StaffMeeting> StaffMeetings => Set<StaffMeeting>();
+    public DbSet<Notification> Notifications => Set<Notification>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -90,6 +91,9 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
         b.Entity<Attendance>().HasIndex(e => new { e.StudentId, e.Day }).IsUnique();
         b.Entity<SalaryPayment>().HasIndex(e => new { e.TeacherId, e.Year, e.Month }).IsUnique();
         b.Entity<SalaryPayment>().Ignore(e => e.Net);
+        // A person is told once about a thing; a meeting's reminder is another kind.
+        b.Entity<Notification>().HasIndex(e => new { e.UserId, e.Kind, e.SourceId }).IsUnique();
+        b.Entity<Notification>().HasOne<AppUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
         // A class has one lesson in a period.
         b.Entity<TimetableSlot>().HasIndex(e => new { e.ClassRoomId, e.Day, e.Period }).IsUnique();
     }

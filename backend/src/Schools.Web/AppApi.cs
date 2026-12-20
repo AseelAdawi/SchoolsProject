@@ -35,6 +35,17 @@ public static partial class Api
         _ => "متعثر",
     };
 
+    /// <summary>A teacher's lessons of the week, each with its class, subject and the subject's colour.</summary>
+    private static async Task<IEnumerable<object>> LessonsOfAsync(SchoolsDbContext db, Guid teacherId) =>
+        (await db.TimetableSlots.Where(s => s.ClassSubject!.TeacherId == teacherId && s.ClassRoom!.AcademicYear!.IsCurrent)
+            .OrderBy(s => s.Period)
+            .Select(s => new
+            {
+                s.Day, s.Period, Class = s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name,
+                Subject = s.ClassSubject!.Subject!.Name, s.ClassSubject.SubjectId, s.ClassSubject.Subject.ColorIndex,
+            }).ToListAsync())
+        .Select(l => (object)new { day = (int)l.Day, period = l.Period, @class = l.Class, subject = l.Subject, color = Ui.SubjectColor(l.SubjectId, l.ColorIndex) });
+
     private static Task<Guid?> TeacherIdAsync(ClaimsPrincipal user, SchoolsDbContext db)
     {
         var userId = UserId(user);
@@ -66,15 +77,7 @@ public static partial class Api
         teacher.MapGet("/timetable", async (ClaimsPrincipal user, SchoolsDbContext db) =>
         {
             if (await TeacherIdAsync(user, db) is not { } me) return Forbidden;
-            return Results.Ok(await db.TimetableSlots
-                .Where(s => s.ClassSubject!.TeacherId == me && s.ClassRoom!.AcademicYear!.IsCurrent)
-                .OrderBy(s => s.Period)
-                .Select(s => new
-                {
-                    day = (int)s.Day, period = s.Period,
-                    @class = s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name,
-                    subject = s.ClassSubject!.Subject!.Name,
-                }).ToListAsync());
+            return Results.Ok(await LessonsOfAsync(db, me));
         });
 
         // What the teacher teaches, and to whom: the choices for a task, an exam or an evaluation.
@@ -339,6 +342,7 @@ public static partial class Api
                 (meeting.TeacherId, meeting.RequestedByTeacher, meeting.Confirmed) = (me, true, false);
             }
             db.StaffMeetings.Add(meeting);
+            await Notifications.MeetingAsync(db, Guid.Parse(user.FindFirstValue(AppClaims.School)!), meeting);
             await db.SaveChangesAsync();
             return Results.Ok(new { id = meeting.Id });
         }).RequireAuthorization(staff);
@@ -348,6 +352,7 @@ public static partial class Api
             var meeting = await db.StaffMeetings.SingleOrDefaultAsync(m => m.Id == id);
             if (meeting is null) return Results.NotFound();
             meeting.Confirmed = true;
+            await Notifications.MeetingAsync(db, meeting.SchoolId, meeting);
             await db.SaveChangesAsync();
             return Results.NoContent();
         }).RequireAuthorization(admin);
@@ -362,6 +367,7 @@ public static partial class Api
                 var me = await TeacherIdAsync(user, db);
                 if (me is null || meeting.TeacherId != me || !meeting.RequestedByTeacher || meeting.Confirmed) return Forbidden;
             }
+            db.Notifications.RemoveRange(await db.Notifications.Where(n => n.SourceId == meeting.Id).ToListAsync());
             db.StaffMeetings.Remove(meeting);
             await db.SaveChangesAsync();
             return Results.NoContent();
@@ -413,13 +419,7 @@ public static partial class Api
                 subjects = await db.ClassSubjects.Where(l => l.TeacherId == id && l.ClassRoom!.AcademicYear!.IsCurrent)
                     .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name)
                     .Select(l => new { @class = l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name, subject = l.Subject!.Name }).ToListAsync(),
-                timetable = await db.TimetableSlots.Where(s => s.ClassSubject!.TeacherId == id && s.ClassRoom!.AcademicYear!.IsCurrent)
-                    .OrderBy(s => s.Period)
-                    .Select(s => new
-                    {
-                        day = (int)s.Day, period = s.Period,
-                        @class = s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name, subject = s.ClassSubject!.Subject!.Name,
-                    }).ToListAsync(),
+                timetable = await LessonsOfAsync(db, id),
                 assignments = await db.Assignments.Where(a => a.ClassSubject!.TeacherId == id)
                     .OrderByDescending(a => a.AssignedOn).ThenByDescending(a => a.CreatedAt).Take(15)
                     .Select(a => new
@@ -513,6 +513,26 @@ public static partial class Api
     /// <summary>Events and announcements, each person seeing what is meant for them.</summary>
     private static void MapShared(RouteGroupBuilder api)
     {
+        // What the signed-in person was told, newest first, and how much of it they have not seen.
+        api.MapGet("/notifications", async (ClaimsPrincipal user, SchoolsDbContext db) =>
+        {
+            var me = UserId(user);
+            return new
+            {
+                unread = await db.Notifications.CountAsync(n => n.UserId == me && n.ReadAt == null),
+                items = await db.Notifications.Where(n => n.UserId == me).OrderByDescending(n => n.CreatedAt).Take(50)
+                    .Select(n => new { id = n.Id, kind = (int)n.Kind, sourceId = n.SourceId, title = n.Title, body = n.Body, createdAt = n.CreatedAt, read = n.ReadAt != null })
+                    .ToListAsync(),
+            };
+        }).RequireAuthorization(Bearer());
+
+        api.MapPost("/notifications/read", async (ClaimsPrincipal user, SchoolsDbContext db) =>
+        {
+            var me = UserId(user);
+            await db.Notifications.Where(n => n.UserId == me && n.ReadAt == null).ExecuteUpdateAsync(set => set.SetProperty(n => n.ReadAt, DateTime.UtcNow));
+            return Results.NoContent();
+        }).RequireAuthorization(Bearer());
+
         api.MapGet("/events", async (ClaimsPrincipal user, SchoolsDbContext db) =>
         {
             var guardian = user.IsInRole(Roles.Guardian);
@@ -524,7 +544,7 @@ public static partial class Api
                 .Select(e => new
                 {
                     id = e.Id, kind = (int)e.Kind, title = e.Title, details = e.Details, location = e.Location,
-                    startsOn = e.StartsOn, endsOn = e.EndsOn,
+                    startsOn = e.StartsOn, endsOn = e.EndsOn, at = e.At,
                     @class = e.ClassRoom == null ? null : e.ClassRoom.GradeLevel!.Name + " - " + e.ClassRoom.Name,
                 }).ToListAsync();
         }).RequireAuthorization(Bearer());

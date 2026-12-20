@@ -25,6 +25,10 @@ public class School : Entity
     public string? City { get; set; }
     public string? Phone { get; set; }
     public bool IsActive { get; set; } = true;
+    /// <summary>When the first lesson starts. With the length of a lesson it tells which period is going on now;
+    /// breaks are not counted.</summary>
+    public TimeOnly DayStartsAt { get; set; } = new(8, 0);
+    public int PeriodMinutes { get; set; } = 45;
 }
 
 public class AcademicYear : SchoolEntity
@@ -40,6 +44,8 @@ public class GradeLevel : SchoolEntity
 {
     public required string Name { get; set; }
     public int Order { get; set; }
+    /// <summary>How many students the school expects in the grade; the students themselves are registered one by one.</summary>
+    public int? Capacity { get; set; }
 }
 
 /// <summary>One class (section) of a grade in an academic year, e.g. "First grade - A".</summary>
@@ -59,6 +65,8 @@ public class ClassRoom : SchoolEntity
 public class Subject : SchoolEntity
 {
     public required string Name { get; set; }
+    /// <summary>Which of the calm colours the subject is shown in, everywhere; null = one picked from its id.</summary>
+    public int? ColorIndex { get; set; }
 }
 
 public class Teacher : SchoolEntity
@@ -277,6 +285,9 @@ public class SchoolEvent : SchoolEntity
     public string? Location { get; set; }
     public DateOnly StartsOn { get; set; }
     public DateOnly? EndsOn { get; set; }
+    public TimeOnly? At { get; set; }                   // when it starts on its first day, if it has an hour
+    /// <summary>True once the half-hour reminder of a meeting has gone out.</summary>
+    public bool ReminderSent { get; set; }
     public Guid? ClassRoomId { get; set; }              // null = the whole school
     public ClassRoom? ClassRoom { get; set; }
 }
@@ -306,4 +317,21 @@ public class StaffMeeting : SchoolEntity
     /// <summary>True when the teacher asked for it; the administration then confirms it.</summary>
     public bool RequestedByTeacher { get; set; }
     public bool Confirmed { get; set; } = true;
+    /// <summary>True once the half-hour reminder has gone out.</summary>
+    public bool ReminderSent { get; set; }
+}
+
+public enum NotificationKind { Announcement = 0, Event = 1, Meeting = 2, MeetingReminder = 3, MeetingRequest = 4 }
+
+/// <summary>Something one person is told about, shown on their phone and kept in their list.</summary>
+public class Notification : SchoolEntity
+{
+    /// <summary>The account it is for.</summary>
+    public Guid UserId { get; set; }
+    public NotificationKind Kind { get; set; }
+    /// <summary>The announcement, event or meeting it is about.</summary>
+    public Guid SourceId { get; set; }
+    public required string Title { get; set; }
+    public string? Body { get; set; }
+    public DateTime? ReadAt { get; set; }
 }
