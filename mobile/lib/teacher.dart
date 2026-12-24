@@ -242,8 +242,9 @@ class _TasksTab extends StatelessWidget {
                     context,
                     title: 'مهمة جديدة',
                     builder: (_) => _TaskForm(subjects),
-                  ))
+                  )) {
                     reload();
+                  }
                 },
               ),
         body: PageList(
@@ -291,8 +292,9 @@ class _TasksTab extends StatelessWidget {
                       icon: const Icon(Icons.delete_outline_rounded),
                       onPressed: () async {
                         if (!await confirm(context, 'حذف هذه المهمة؟') ||
-                            !context.mounted)
+                            !context.mounted) {
                           return;
+                        }
                         try {
                           await context.api.delete(
                             '/teacher/assignments/${task['id']}',
@@ -460,8 +462,9 @@ class _ExamsTab extends StatelessWidget {
                     context,
                     title: 'امتحان جديد',
                     builder: (_) => _ExamForm(subjects),
-                  ))
+                  )) {
                     reload();
+                  }
                 },
               ),
         body: PageList(
@@ -613,8 +616,9 @@ class MarksPage extends StatelessWidget {
           icon: const Icon(Icons.delete_outline_rounded),
           onPressed: () async {
             if (!await confirm(context, 'حذف الامتحان مع علاماته؟') ||
-                !context.mounted)
+                !context.mounted) {
               return;
+            }
             try {
               await context.api.delete('/teacher/exams/$examId');
               if (context.mounted) Navigator.pop(context);

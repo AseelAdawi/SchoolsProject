@@ -25,11 +25,12 @@ class TimetableGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (lessons.isEmpty)
+    if (lessons.isEmpty) {
       return const EmptyView(
         'لا حصص في الجدول بعد.',
         icon: Icons.calendar_month_rounded,
       );
+    }
     // Sunday to Thursday always; Saturday and Friday only when there is a lesson on them.
     final days = [
       for (final day in const [6, 0, 1, 2, 3, 4, 5])
@@ -148,8 +149,9 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (lesson == null)
+    if (lesson == null) {
       return Container(color: today ? brand.withValues(alpha: .05) : null);
+    }
     final color = subjectColor(lesson!);
     return Semantics(
       label: '${lesson!['subject']}، ${lesson!['class']}',
