@@ -1,4 +1,4 @@
-# Ghiras Deployment Plan
+# مدرستي Deployment Plan
 
 Status: initial deployment and operations plan
 Version: 0.1

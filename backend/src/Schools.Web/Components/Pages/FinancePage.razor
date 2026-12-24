@@ -1,0 +1,636 @@
+@page "/finance"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>المالية</PageTitle>
+<header class="titled">
+    <h1>المالية</h1>
+</header>
+
+@if (school is null)
+{
+    <p class="card muted">جارٍ تحميل إعدادات المدرسة...</p>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <p class="error notice" role="alert">@error</p>
+    }
+    <div class="finance-dashboard-layout">
+        <aside class="finance-student-sidebar">
+            <form class="finance-sidebar-search" method="get">
+                <label>بحث في الملفات المالية
+                    <input name="q" value="@StudentQuery" placeholder="اسم الطالب أو رقمه" autocomplete="off" />
+                </label>
+                <button type="submit" class="search-button" aria-label="بحث" title="بحث">⌕</button>
+            </form>
+            @if (!string.IsNullOrWhiteSpace(StudentQuery))
+            {
+                <div class="finance-search-heading">
+                    <strong>النتائج المطابقة</strong>
+                    <span class="badge">@studentMatches.Count</span>
+                </div>
+                @if (studentMatches.Count == 0)
+                {
+                    <p class="muted">لم يتم العثور على طالب مطابق.</p>
+                }
+                else
+                {
+                    <div class="finance-student-results">
+                        @foreach (var item in studentMatches)
+                        {
+                            <a class="finance-student-result" href="finance?student=@item.Id&q=@Uri.EscapeDataString(StudentQuery)#student-finance-profile">
+                                <span><strong>@item.Name</strong><small>@(item.Class ?? "—") · @(item.Number ?? "بدون رقم")</small></span>
+                                <span class="result-arrow">←</span>
+                            </a>
+                        }
+                    </div>
+                }
+            }
+            else
+            {
+                <p class="muted sidebar-hint">اكتبي اسم الطالب أو رقمه، ثم اضغطي Enter لفتح ملفه المالي.</p>
+            }
+        </aside>
+
+        <main class="finance-school-overview">
+            <section class="tiles finance-school-tiles">
+                <div class="tile"><span>إجمالي الأقساط</span><strong>@Money(SchoolTotalInstallments)</strong><small>@schoolInstallments.Count قسطًا</small></div>
+                <div class="tile"><span>إجمالي المدفوع</span><strong>@Money(SchoolTotalPaid)</strong><small>دفعات مسجلة</small></div>
+                <div class="tile"><span>إجمالي المتبقي</span><strong>@Money(SchoolOutstanding)</strong><small>على الطلاب</small></div>
+                <div class="tile"><span>أقساط متأخرة</span><strong>@Money(SchoolOverdueAmount)</strong><small>@overdueInstallments.Count قسطًا</small></div>
+                <div class="tile"><span>أقساط قادمة</span><strong>@Money(SchoolUpcomingAmount)</strong><small>لم يحِن موعدها</small></div>
+                <div class="tile"><span>طلاب عليهم متبقي</span><strong>@SchoolStudentsWithBalances</strong><small>ملفات مالية</small></div>
+            </section>
+
+            @if (school.FinancialRemindersEnabled && overdueInstallments.Count > 0)
+            {
+                <section class="card overdue-card">
+                    <div class="titled"><h2>الأقساط المتأخرة</h2><span class="badge warn">@overdueInstallments.Count قسطًا</span></div>
+                    <table class="list inner">
+                        <thead><tr><th>الطالب</th><th>نوع القسط</th><th>الاستحقاق</th><th>المتبقي</th><th></th></tr></thead>
+                        <tbody>
+                        @foreach (var item in overdueInstallments.Take(12))
+                        {
+                            <tr><td>@item.StudentName</td><td>@FeeName(item.Installment.Kind)</td><td>@item.Installment.DueOn.Show()</td><td>@Remaining(item.Installment).Money()</td><td><a class="button-link compact" href="finance?student=@item.Installment.StudentId&payFor=@item.Installment.Id#student-finance-profile">فتح الملف</a></td></tr>
+                        }
+                        </tbody>
+                    </table>
+                </section>
+            }
+            else
+            {
+                <section class="card finance-empty-overview"><strong>الملخص المالي للمدرسة</strong><span class="muted">ستظهر هنا الأقساط المتأخرة عند وجودها.</span></section>
+            }
+
+            <section class="card form finance-asof-card">
+                <h2>المستحق حتى تاريخ</h2>
+                <form method="get" class="pick inline">
+                    <input type="hidden" name="q" value="@StudentQuery" />
+                    <label>التاريخ <input name="asOf" value="@((DateOnly?)AsOf).Field()" type="date" required /></label>
+                    <button type="submit" class="small">عرض</button>
+                </form>
+                <p class="muted">المستحق على المدرسة حتى @AsOf.Show(): <strong>@Money(SchoolDueBy(AsOf))</strong></p>
+            </section>
+        </main>
+    </div>
+
+    @if (selectedStudent is not null)
+    {
+        <section id="student-finance-profile" class="finance-student-modal" tabindex="-1" aria-label="الملف المالي للطالب">
+        <div class="finance-student-modal-inner">
+        <header class="titled finance-student-modal-header">
+            <div><h2>الملف المالي للطالب</h2><p class="muted">@selectedStudent.FullName</p></div>
+            <a class="icon-action" href="@FinanceSearchUrl" title="إغلاق الملف" aria-label="إغلاق الملف">×</a>
+        </header>
+        <section class="tiles finance-selected-tiles" aria-label="ملخص الملف المالي للطالب">
+            <div class="tile"><span>القسط</span><strong>@Money(EffectiveTuition)</strong></div>
+            <div class="tile"><span>حجز المقعد</span><strong>@Money(EffectiveReservation)</strong></div>
+            @if (selectedStudent.BusSubscribed)
+            {
+                <div class="tile"><span>الباص</span><strong>@Money(selectedStudent.BusFee)</strong></div>
+            }
+            <div class="tile"><span>المجموع</span><strong>@TotalCharges.Money()</strong></div>
+            <div class="tile"><span>المدفوع</span><strong>@TotalPaid.Money()</strong></div>
+            <div class="tile"><span>المتبقي</span><strong>@Outstanding.Money()</strong></div>
+        </section>
+
+        @if (installments.Count == 0)
+        {
+            <section class="card empty-state">
+                <p class="muted">لا توجد أقساط لهذا الطالب.</p>
+                <div class="buttons">
+                    <button type="button" class="primary" onclick="openInstallmentModal()">إضافة قسط</button>
+                    <button type="button" class="small" onclick="openAutoInstallmentModal()">إنشاء أقساط تلقائيًا</button>
+                </div>
+            </section>
+        }
+
+        @if (installments.Count > 0)
+        {
+            <section class="card">
+                <div class="titled">
+                    <h2>جدول الأقساط</h2>
+                    <div class="buttons finance-installment-actions">
+                        <button type="button" class="primary" onclick="openInstallmentModal()">إضافة قسط</button>
+                        <button type="button" class="small" onclick="openAutoInstallmentModal()">إنشاء أقساط تلقائيًا</button>
+                    </div>
+                </div>
+                <form method="post" @formname="delete-finance" @onsubmit="DeleteFinanceAsync">
+                    <AntiforgeryToken />
+                    <input type="hidden" name="Delete.StudentId" value="@StudentId" />
+                    <table class="list inner">
+                    <thead><tr><th>النوع</th><th>الاستحقاق</th><th>المبلغ</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var installment in installments)
+                        {
+                            var remaining = Remaining(installment);
+                            <tr>
+                                <td>@FeeName(installment.Kind)</td>
+                                <td>@installment.DueOn.Show()</td>
+                                <td>@installment.Amount.Money()</td>
+                                <td>@Paid(installment).Money()</td>
+                                <td>@remaining.Money()</td>
+                                <td><span class="badge @(InstallmentStatusClass(installment))">@InstallmentStatus(installment)</span></td>
+                                <td class="actions">
+                                    @if (remaining > 0)
+                                    {
+                                        <button type="button" class="button-link compact" data-installment="@installment.Id" data-kind="@((int)installment.Kind)" onclick="openPaymentModal(this)">إضافة دفعة</button>
+                                    }
+                                    <a class="icon-action" href="finance?student=@StudentId&editInstallment=@installment.Id#installment-modal" title="تعديل القسط" aria-label="تعديل القسط">✎</a>
+                                    <button type="submit" class="icon-action danger-icon" name="Delete.InstallmentId" value="@installment.Id" title="حذف القسط" aria-label="حذف القسط" onclick="return confirm('حذف هذا القسط؟')">🗑</button>
+                                    <button type="button" class="icon-action payment-arrow" aria-expanded="false" title="عرض دفعات القسط" aria-label="عرض دفعات القسط" onclick="togglePaymentRow(this)">⌄</button>
+                                </td>
+                            </tr>
+                            <tr class="installment-payments" hidden>
+                                <td colspan="7">
+                                    <div class="payment-details">
+                                        <strong>دفعات هذا القسط</strong>
+                                        @if (installment.Payments.Count == 0)
+                                        {
+                                            <p class="muted">لا توجد دفعات لهذا القسط.</p>
+                                        }
+                                        else
+                                        {
+                                            <table class="list inner payment-subtable">
+                                                <thead><tr><th>التاريخ</th><th>المبلغ</th><th>الحالة</th><th>ملاحظة</th><th></th></tr></thead>
+                                                <tbody>
+                                                @foreach (var payment in installment.Payments.OrderByDescending(p => p.PaidOn))
+                                                {
+                                                    <tr>
+                                                        <td>@payment.PaidOn.Show()</td>
+                                                        <td>@payment.Amount.Money()</td>
+                                                        <td><span class="badge @(payment.IsRecorded ? "ok" : "warn")">@(payment.IsRecorded ? "مسجلة" : "غير مسجلة")</span></td>
+                                                        <td>@payment.Note</td>
+                                                        <td class="actions payment-actions">
+                                                            <a class="icon-action" href="finance?student=@StudentId&editPayment=@payment.Id#payment-modal" title="تعديل الدفعة" aria-label="تعديل الدفعة">✎</a>
+                                                            <button type="submit" form="delete-payment-form" class="icon-action danger-icon" name="Delete.PaymentId" value="@payment.Id" title="حذف الدفعة" aria-label="حذف الدفعة" onclick="return confirm('حذف هذه الدفعة؟')">🗑</button>
+                                                        </td>
+                                                    </tr>
+                                                }
+                                                </tbody>
+                                            </table>
+                                        }
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                    </table>
+                </form>
+            </section>
+            <form id="delete-payment-form" method="post" @formname="delete-finance-payments" @onsubmit="DeleteFinanceAsync" hidden>
+                <AntiforgeryToken />
+                <input type="hidden" name="Delete.StudentId" value="@StudentId" />
+            </form>
+        }
+
+        <dialog id="installment-modal" class="modal wide" open="@(Installment.Id is not null)">
+            <form class="form" method="post" @formname="add-installment" @onsubmit="AddInstallmentAsync">
+                <AntiforgeryToken />
+                <h2>@(Installment.Id is null ? "إضافة قسط للطالب" : "تعديل قسط الطالب")</h2>
+                <input type="hidden" name="Installment.Id" value="@Installment.Id" />
+                <input type="hidden" name="Installment.StudentId" value="@StudentId" />
+                <div class="grid two">
+                    <label>نوع القسط
+                        <select name="Installment.Kind">
+                            @foreach (var kind in Enum.GetValues<FeeKind>())
+                            {
+                                <option value="@((int)kind)" selected="@(Installment.Kind == kind)">@FeeName(kind)</option>
+                            }
+                        </select>
+                    </label>
+                    <label>المبلغ <input name="Installment.Amount" value="@Installment.Amount.Field()" type="number" min="0.01" step="0.01" required dir="ltr" /></label>
+                    <label>تاريخ الاستحقاق <input name="Installment.DueOn" value="@Installment.DueOn.Field()" type="date" required /></label>
+                    <label>ملاحظة (اختياري) <input name="Installment.Note" value="@Installment.Note" maxlength="200" /></label>
+                </div>
+                <div class="buttons">
+                    <button type="submit" class="primary">@(Installment.Id is null ? "إضافة القسط" : "حفظ تعديل القسط")</button>
+                    <button type="button" class="cancel cancel-button" onclick="this.closest('dialog').close()">إلغاء</button>
+                </div>
+            </form>
+        </dialog>
+
+        <dialog id="auto-installment-modal" class="modal wide" open="@autoInstallmentOpen">
+            <form class="form" method="post" @formname="add-auto-installments" @onsubmit="AddAutoInstallmentsAsync">
+                <AntiforgeryToken />
+                <h2>إنشاء أقساط تلقائيًا</h2>
+                <input type="hidden" name="AutoInstallment.StudentId" value="@StudentId" />
+                <div class="grid two">
+                    <label>نوع القسط
+                        <select name="AutoInstallment.Kind">
+                            @foreach (var kind in Enum.GetValues<FeeKind>())
+                            {
+                                <option value="@((int)kind)" selected="@(AutoInstallment.Kind == kind)">@FeeName(kind)</option>
+                            }
+                        </select>
+                    </label>
+                    <label>عدد الأقساط
+                        <input name="AutoInstallment.Count" value="@AutoInstallment.Count" type="number" min="1" max="36" step="1" required dir="ltr" />
+                    </label>
+                    <label>قيمة كل قسط
+                        <input name="AutoInstallment.Amount" value="@AutoInstallment.Amount.Field()" type="number" min="0.01" step="0.01" required dir="ltr" />
+                    </label>
+                    <label>تاريخ أول استحقاق
+                        <input name="AutoInstallment.FirstDueOn" value="@AutoInstallment.FirstDueOn.Field()" type="date" required />
+                    </label>
+                    <label>الفاصل بين الأقساط (بالأيام)
+                        <input name="AutoInstallment.IntervalDays" value="@AutoInstallment.IntervalDays" type="number" min="1" max="366" step="1" required dir="ltr" />
+                        <small class="muted">30 يومًا = شهر، و45 يومًا = شهر ونصف.</small>
+                    </label>
+                    <label>ملاحظة (اختياري)
+                        <input name="AutoInstallment.Note" value="@AutoInstallment.Note" maxlength="200" placeholder="مثلاً: قسط شهري" />
+                    </label>
+                </div>
+                <div class="buttons">
+                    <button type="submit" class="primary">إنشاء الأقساط</button>
+                    <button type="button" class="cancel cancel-button" onclick="this.closest('dialog').close()">إلغاء</button>
+                </div>
+            </form>
+        </dialog>
+
+        @if (installments.Count > 0)
+        {
+            <dialog id="payment-modal" class="modal wide" open="@(Payment.Id is not null || PayForInstallmentId is not null)">
+                <form class="form" method="post" @formname="add-payment" @onsubmit="AddPaymentAsync">
+                    <AntiforgeryToken />
+                    <h2>@(Payment.Id is null ? "إضافة دفعة" : "تعديل الدفعة")</h2>
+                    <input type="hidden" name="Payment.Id" value="@Payment.Id" />
+                    <input type="hidden" name="Payment.StudentId" value="@StudentId" />
+                    <div class="grid two">
+                        <label>القسط المرتبط
+                            <select name="Payment.InstallmentId" required>
+                                <option value="">اختر القسط الذي تخصه الدفعة</option>
+                                @foreach (var installment in installments)
+                                {
+                                    <option value="@installment.Id" selected="@(installment.Id == Payment.InstallmentId)">@FeeName(installment.Kind) — @installment.DueOn.Show() — المتبقي @Remaining(installment).Money()</option>
+                                }
+                            </select>
+                        </label>
+                        <label>نوع الدفعة
+                            <select name="Payment.Kind">
+                                @foreach (var kind in Enum.GetValues<FeeKind>())
+                                {
+                                    <option value="@((int)kind)" selected="@(Payment.Kind == kind)">@FeeName(kind)</option>
+                                }
+                            </select>
+                        </label>
+                        <label>المبلغ <input name="Payment.Amount" value="@Payment.Amount.Field()" type="number" min="0.01" step="0.01" required dir="ltr" /></label>
+                        <label>تاريخ الدفع <input name="Payment.PaidOn" value="@Payment.PaidOn.Field()" type="date" required /></label>
+                        <label>ملاحظة (اختياري) <input name="Payment.Note" value="@Payment.Note" maxlength="200" placeholder="مثلاً: دفعها ولي الأمر" /></label>
+                        <label class="check"><input name="Payment.IsRecorded" type="checkbox" value="true" checked="@(Payment.IsRecorded ? "checked" : null)" /> تم تسجيل الدفعة واستلامها</label>
+                    </div>
+                    <div class="buttons">
+                        <button type="submit" class="primary">@(Payment.Id is null ? "حفظ الدفعة" : "حفظ تعديل الدفعة")</button>
+                        <button type="button" class="cancel cancel-button" onclick="this.closest('dialog').close()">إلغاء</button>
+                    </div>
+                </form>
+            </dialog>
+        }
+        </div>
+        </section>
+    }
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "student")] private Guid? StudentId { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] private string? StudentQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "asOf")] private DateOnly? AsOfQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "editInstallment")] private Guid? EditInstallmentId { get; set; }
+    [SupplyParameterFromQuery(Name = "editPayment")] private Guid? EditPaymentId { get; set; }
+    [SupplyParameterFromQuery(Name = "payFor")] private Guid? PayForInstallmentId { get; set; }
+    [SupplyParameterFromForm(Name = "Installment", FormName = "add-installment")] private InstallmentInput? PostedInstallment { get; set; }
+    [SupplyParameterFromForm(Name = "AutoInstallment", FormName = "add-auto-installments")] private AutoInstallmentInput? PostedAutoInstallment { get; set; }
+    [SupplyParameterFromForm(Name = "Payment", FormName = "add-payment")] private PaymentInput? PostedPayment { get; set; }
+    [SupplyParameterFromForm(Name = "Delete", FormName = "delete-finance")] private DeleteInput? PostedDelete { get; set; }
+    [SupplyParameterFromForm(Name = "Delete", FormName = "delete-finance-payments")] private DeleteInput? PostedDeletePayments { get; set; }
+
+    private InstallmentInput Installment => PostedInstallment ??= new();
+    private AutoInstallmentInput AutoInstallment => PostedAutoInstallment ??= new();
+    private PaymentInput Payment => PostedPayment ??= new();
+    private School? school;
+    private Student? selectedStudent;
+    private GradeLevel? selectedGrade;
+    private List<StudentChoice> studentMatches = [];
+    private List<StudentInstallment> installments = [];
+    private List<StudentInstallment> schoolInstallments = [];
+    private List<StudentPayment> payments = [];
+    private List<OverdueInstallmentChoice> overdueInstallments = [];
+    private DateOnly AsOf => AsOfQuery ?? Ui.Today;
+    private string? error;
+    private bool autoInstallmentOpen;
+    private string FinanceSearchUrl => string.IsNullOrWhiteSpace(StudentQuery)
+        ? "/finance"
+        : $"/finance?q={Uri.EscapeDataString(StudentQuery)}";
+    private decimal SchoolTotalInstallments => schoolInstallments.Sum(i => i.Amount);
+    private decimal SchoolTotalPaid => schoolInstallments.Sum(Paid);
+    private decimal SchoolOutstanding => schoolInstallments.Sum(OutstandingPart);
+    private decimal SchoolOverdueAmount => schoolInstallments.Where(i => i.DueOn < Ui.Today).Sum(OutstandingPart);
+    private decimal SchoolUpcomingAmount => schoolInstallments.Where(i => i.DueOn > Ui.Today).Sum(OutstandingPart);
+    private int SchoolStudentsWithBalances => schoolInstallments.Where(i => OutstandingPart(i) > 0).Select(i => i.StudentId).Distinct().Count();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await Auth).User;
+        var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+        school = await Db.Schools.SingleAsync(s => s.Id == schoolId);
+        Installment.DueOn ??= Ui.Today;
+        AutoInstallment.FirstDueOn ??= Ui.Today;
+        Payment.PaidOn ??= Ui.Today;
+        await LoadStudentMatchesAsync();
+        await LoadOverdueInstallmentsAsync();
+        if (StudentId is { } id) await LoadStudentAsync(id);
+    }
+
+    private async Task LoadStudentMatchesAsync()
+    {
+        if (string.IsNullOrWhiteSpace(StudentQuery)) return;
+        var term = StudentQuery.Trim();
+        var pattern = $"%{term}%";
+        studentMatches = await Db.Students.Where(s => s.IsActive &&
+                (EF.Functions.ILike(s.FullName, pattern) ||
+                 (s.StudentNumber != null && EF.Functions.ILike(s.StudentNumber, pattern)) ||
+                 (s.Phone != null && EF.Functions.ILike(s.Phone, pattern)) ||
+                 s.Guardians.Any(g => g.Guardian != null && g.Guardian.Phone != null && EF.Functions.ILike(g.Guardian.Phone, pattern))))
+            .OrderBy(s => s.FullName)
+            .Take(30)
+            .Select(s => new StudentChoice(s.Id, s.FullName, s.StudentNumber,
+                s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent)
+                    .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault()))
+            .ToListAsync();
+    }
+
+    private async Task LoadOverdueInstallmentsAsync()
+    {
+        schoolInstallments = await Db.StudentInstallments
+            .AsNoTracking()
+            .Include(i => i.Student)
+            .Include(i => i.Payments)
+            .OrderBy(i => i.DueOn)
+            .ToListAsync();
+        overdueInstallments = schoolInstallments
+            .Where(i => i.DueOn < Ui.Today)
+            .Where(i => Remaining(i) > 0)
+            .Select(i => new OverdueInstallmentChoice(i.Student?.FullName ?? "طالب غير معروف", i))
+            .ToList();
+    }
+
+    private async Task LoadStudentAsync(Guid id)
+    {
+        selectedStudent = await Db.Students
+            .Include(s => s.Enrollments).ThenInclude(e => e.ClassRoom!).ThenInclude(c => c.GradeLevel)
+            .Include(s => s.Enrollments).ThenInclude(e => e.ClassRoom!).ThenInclude(c => c.AcademicYear)
+            .SingleOrDefaultAsync(s => s.Id == id && s.IsActive);
+        if (selectedStudent is null) return;
+        selectedGrade = selectedStudent.Enrollments.FirstOrDefault(e => e.ClassRoom?.AcademicYear?.IsCurrent == true)?.ClassRoom?.GradeLevel;
+        installments = await Db.StudentInstallments.Where(i => i.StudentId == id).Include(i => i.Payments).OrderBy(i => i.DueOn).ToListAsync();
+        payments = await Db.StudentPayments.Where(p => p.StudentId == id).Include(p => p.Installment).OrderByDescending(p => p.PaidOn).ToListAsync();
+        if (EditInstallmentId is { } installmentId)
+        {
+            var installment = installments.SingleOrDefault(i => i.Id == installmentId);
+            if (installment is not null)
+            {
+                Installment.Id = installment.Id;
+                Installment.Kind = installment.Kind;
+                Installment.Amount = installment.Amount;
+                Installment.DueOn = installment.DueOn;
+                Installment.Note = installment.Note;
+            }
+        }
+        if (EditPaymentId is { } paymentId)
+        {
+            var payment = payments.SingleOrDefault(p => p.Id == paymentId);
+            if (payment is not null)
+            {
+                Payment.Id = payment.Id;
+                Payment.Kind = payment.Kind;
+                Payment.Amount = payment.Amount;
+                Payment.PaidOn = payment.PaidOn;
+                Payment.InstallmentId = payment.InstallmentId;
+                Payment.IsRecorded = payment.IsRecorded;
+                Payment.Note = payment.Note;
+            }
+        }
+        else if (PayForInstallmentId is { } payFor && installments.Any(i => i.Id == payFor))
+        {
+            var installment = installments.Single(i => i.Id == payFor);
+            Payment.InstallmentId = installment.Id;
+            Payment.Kind = installment.Kind;
+        }
+    }
+
+    private async Task AddInstallmentAsync()
+    {
+        if (selectedStudent is null) return;
+        if (Installment.Amount is null or <= 0 || Installment.DueOn is null)
+        {
+            error = "أدخل مبلغ القسط وتاريخ استحقاق صحيحين.";
+            return;
+        }
+        StudentInstallment installment;
+        if (Installment.Id is { } id)
+        {
+            installment = await Db.StudentInstallments.SingleOrDefaultAsync(i => i.Id == id && i.StudentId == selectedStudent.Id)
+                ?? throw new InvalidOperationException("القسط غير موجود.");
+            installment.Kind = Installment.Kind;
+            installment.Amount = Installment.Amount.Value;
+            installment.DueOn = Installment.DueOn.Value;
+            installment.Note = string.IsNullOrWhiteSpace(Installment.Note) ? null : Installment.Note.Trim();
+        }
+        else
+        {
+            installment = new StudentInstallment
+            {
+                StudentId = selectedStudent.Id,
+                Kind = Installment.Kind,
+                Amount = Installment.Amount.Value,
+                DueOn = Installment.DueOn.Value,
+                Note = string.IsNullOrWhiteSpace(Installment.Note) ? null : Installment.Note.Trim(),
+            };
+            Db.StudentInstallments.Add(installment);
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo($"/finance?student={selectedStudent.Id}");
+    }
+
+    private async Task AddAutoInstallmentsAsync()
+    {
+        autoInstallmentOpen = true;
+        if (selectedStudent is null) return;
+        if (AutoInstallment.Amount is null or <= 0 || AutoInstallment.FirstDueOn is null || AutoInstallment.Count is < 1 or > 36 || AutoInstallment.IntervalDays is < 1 or > 366)
+        {
+            error = "أدخل عدد الأقساط وقيمتها وتاريخ أول استحقاق وفاصلًا صحيحًا.";
+            return;
+        }
+        var note = string.IsNullOrWhiteSpace(AutoInstallment.Note) ? null : AutoInstallment.Note.Trim();
+        for (var index = 0; index < AutoInstallment.Count; index++)
+        {
+            Db.StudentInstallments.Add(new StudentInstallment
+            {
+                StudentId = selectedStudent.Id,
+                Kind = AutoInstallment.Kind,
+                Amount = AutoInstallment.Amount.Value,
+                DueOn = AutoInstallment.FirstDueOn.Value.AddDays(index * AutoInstallment.IntervalDays),
+                Note = note,
+            });
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo($"/finance?student={selectedStudent.Id}");
+    }
+
+    private async Task AddPaymentAsync()
+    {
+        if (selectedStudent is null || Payment.InstallmentId is null || Payment.Amount is null or <= 0 || Payment.PaidOn is null)
+        {
+            error = "اختر القسط المرتبط، ثم أدخل مبلغ الدفعة وتاريخ دفع صحيحين.";
+            return;
+        }
+        if (Payment.InstallmentId is { } installmentId && !installments.Any(i => i.Id == installmentId))
+        {
+            error = "القسط المرتبط غير موجود لهذا الطالب.";
+            return;
+        }
+        if (Payment.InstallmentId is { } linkedId && installments.First(i => i.Id == linkedId).Kind != Payment.Kind)
+        {
+            error = "نوع الدفعة يجب أن يطابق نوع القسط المرتبط.";
+            return;
+        }
+        StudentPayment payment;
+        if (Payment.Id is { } id)
+        {
+            payment = await Db.StudentPayments.SingleOrDefaultAsync(p => p.Id == id && p.StudentId == selectedStudent.Id)
+                ?? throw new InvalidOperationException("الدفعة غير موجودة.");
+            payment.InstallmentId = Payment.InstallmentId;
+            payment.Kind = Payment.Kind;
+            payment.Amount = Payment.Amount.Value;
+            payment.PaidOn = Payment.PaidOn.Value;
+            payment.IsRecorded = Payment.IsRecorded;
+            payment.Note = string.IsNullOrWhiteSpace(Payment.Note) ? null : Payment.Note.Trim();
+        }
+        else
+        {
+            payment = new StudentPayment
+            {
+                StudentId = selectedStudent.Id,
+                InstallmentId = Payment.InstallmentId,
+                Kind = Payment.Kind,
+                Amount = Payment.Amount.Value,
+                PaidOn = Payment.PaidOn.Value,
+                IsRecorded = Payment.IsRecorded,
+                Note = string.IsNullOrWhiteSpace(Payment.Note) ? null : Payment.Note.Trim(),
+            };
+            Db.StudentPayments.Add(payment);
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo($"/finance?student={selectedStudent.Id}");
+    }
+
+    private async Task DeleteFinanceAsync()
+    {
+        if (selectedStudent is null) return;
+        var delete = PostedDelete ?? PostedDeletePayments;
+        if (delete?.PaymentId is { } paymentId)
+        {
+            var payment = await Db.StudentPayments.SingleOrDefaultAsync(p => p.Id == paymentId && p.StudentId == selectedStudent.Id);
+            if (payment is not null) Db.StudentPayments.Remove(payment);
+        }
+        else if (delete?.InstallmentId is { } installmentId)
+        {
+            var installment = await Db.StudentInstallments.Include(i => i.Payments)
+                .SingleOrDefaultAsync(i => i.Id == installmentId && i.StudentId == selectedStudent.Id);
+            if (installment is null) return;
+            if (installment.Payments.Count > 0)
+            {
+                error = "لا يمكن حذف قسط مرتبط بدفعات. احذف الدفعات المرتبطة أولًا أو عدّل القسط.";
+                return;
+            }
+            Db.StudentInstallments.Remove(installment);
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo($"/finance?student={selectedStudent.Id}");
+    }
+
+    private decimal? EffectiveTuition => selectedStudent?.TuitionFeeOverride ?? ApplySiblingDiscount(selectedGrade?.TuitionFee, selectedStudent?.HasSibling == true);
+    private decimal? EffectiveReservation => selectedStudent?.SeatReservationFeeOverride ?? school?.SeatReservationFee;
+    private decimal TotalCharges => (EffectiveTuition ?? 0) + (EffectiveReservation ?? 0) + (selectedStudent?.BusSubscribed == true ? selectedStudent.BusFee ?? 0 : 0);
+    private decimal TotalPaid => payments.Where(p => p.IsRecorded).Sum(p => p.Amount);
+    private decimal Outstanding => TotalCharges - TotalPaid;
+    private decimal SchoolDueBy(DateOnly day)
+    {
+        var paid = schoolInstallments.SelectMany(i => i.Payments)
+            .Where(p => p.IsRecorded && p.PaidOn <= day)
+            .Sum(p => p.Amount);
+        var due = schoolInstallments.Where(i => i.DueOn <= day).Sum(i => i.Amount);
+        return due - paid;
+    }
+    private static decimal Paid(StudentInstallment installment) => installment.Payments.Where(p => p.IsRecorded).Sum(p => p.Amount);
+    private static decimal Remaining(StudentInstallment installment) => installment.Amount - Paid(installment);
+    private static decimal OutstandingPart(StudentInstallment installment) => Math.Max(0, Remaining(installment));
+    private static string InstallmentStatus(StudentInstallment installment)
+    {
+        var remaining = Remaining(installment);
+        if (remaining <= 0) return "مسدد بالكامل";
+        if (Paid(installment) > 0) return "مسدد جزئيًا";
+        if (installment.DueOn > Ui.Today) return "قادم";
+        if (installment.DueOn == Ui.Today) return "مستحق اليوم";
+        return "متأخر";
+    }
+    private static string InstallmentStatusClass(StudentInstallment installment)
+    {
+        var status = InstallmentStatus(installment);
+        return status switch
+        {
+            "مسدد بالكامل" => "ok",
+            "قادم" => "",
+            "مستحق اليوم" => "warn",
+            "متأخر" => "warn",
+            _ => "warn"
+        };
+    }
+    private decimal? ApplySiblingDiscount(decimal? amount, bool hasSibling)
+    {
+        var discount = school?.SiblingDiscountPercent ?? 0;
+        if (amount is null || !hasSibling || discount <= 0) return amount;
+        return amount.Value * (1 - discount / 100m);
+    }
+    private string Money(decimal? amount) => amount is { } value
+        ? $"{value.Money()} {school?.CurrencySymbol}".Trim()
+        : "غير محدد";
+    private static string FeeName(FeeKind kind) => kind switch
+    {
+        FeeKind.SeatReservation => "حجز المقعد",
+        FeeKind.Tuition => "القسط",
+        FeeKind.Bus => "الباص",
+        _ => "أخرى",
+    };
+
+    private sealed record StudentChoice(Guid Id, string Name, string? Number, string? Class);
+    private sealed record OverdueInstallmentChoice(string StudentName, StudentInstallment Installment);
+    private sealed class InstallmentInput { public Guid? Id { get; set; } public Guid? StudentId { get; set; } public FeeKind Kind { get; set; } = FeeKind.Tuition; public decimal? Amount { get; set; } public DateOnly? DueOn { get; set; } public string? Note { get; set; } }
+    private sealed class AutoInstallmentInput { public Guid? StudentId { get; set; } public FeeKind Kind { get; set; } = FeeKind.Tuition; public int Count { get; set; } = 3; public decimal? Amount { get; set; } public DateOnly? FirstDueOn { get; set; } public int IntervalDays { get; set; } = 45; public string? Note { get; set; } }
+    private sealed class PaymentInput { public Guid? Id { get; set; } public Guid? StudentId { get; set; } public FeeKind Kind { get; set; } = FeeKind.Tuition; public decimal? Amount { get; set; } public DateOnly? PaidOn { get; set; } public Guid? InstallmentId { get; set; } public bool IsRecorded { get; set; } = true; public string? Note { get; set; } }
+    private sealed class DeleteInput { public Guid? StudentId { get; set; } public Guid? InstallmentId { get; set; } public Guid? PaymentId { get; set; } }
+}

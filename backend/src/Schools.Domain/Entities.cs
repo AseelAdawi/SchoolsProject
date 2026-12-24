@@ -25,10 +25,23 @@ public class School : Entity
     public string? City { get; set; }
     public string? Phone { get; set; }
     public bool IsActive { get; set; } = true;
+    public PaymentPolicy PaymentPolicy { get; set; } = PaymentPolicy.CashOnly;
+    /// <summary>The visual theme used by the school's dashboard.</summary>
+    public DashboardTheme DashboardTheme { get; set; } = DashboardTheme.Light;
+    public bool FinancialRemindersEnabled { get; set; } = true;
+    public decimal SiblingDiscountPercent { get; set; }
+    public string CurrencySymbol { get; set; } = "₪";
+    public int AmountDecimals { get; set; } = 2;
+    /// <summary>The default seat reservation fee for every grade in this school.</summary>
+    public decimal? SeatReservationFee { get; set; }
     /// <summary>When the first lesson starts. With the length of a lesson it tells which period is going on now;
     /// breaks are not counted.</summary>
     public TimeOnly DayStartsAt { get; set; } = new(8, 0);
     public int PeriodMinutes { get; set; } = 45;
+    /// <summary>The number of lessons available in each school day.</summary>
+    public int PeriodsPerDay { get; set; } = 5;
+    /// <summary>Comma-separated DayOfWeek values used by the school's timetable, e.g. 0,1,2,3,4.</summary>
+    public string WorkingDays { get; set; } = "0,1,2,3,4";
 }
 
 public class AcademicYear : SchoolEntity
@@ -46,6 +59,10 @@ public class GradeLevel : SchoolEntity
     public int Order { get; set; }
     /// <summary>How many students the school expects in the grade; the students themselves are registered one by one.</summary>
     public int? Capacity { get; set; }
+    /// <summary>The tuition charged to students in this grade for the current school year.</summary>
+    public decimal? TuitionFee { get; set; }
+    /// <summary>The seat reservation fee charged to students in this grade.</summary>
+    public decimal? SeatReservationFee { get; set; }
 }
 
 /// <summary>One class (section) of a grade in an academic year, e.g. "First grade - A".</summary>
@@ -94,15 +111,75 @@ public class ClassSubject : SchoolEntity
 
 public enum Gender { Male = 1, Female = 2 }
 
+public enum PaymentPolicy { CashOnly = 0, InstallmentsAllowed = 1 }
+
+public enum DashboardTheme { Light = 0, Dark = 1 }
+
+public enum FeeKind { SeatReservation = 0, Tuition = 1, Bus = 2, Other = 3 }
+
+/// <summary>A school-defined area with one bus fare.</summary>
+public class BusZone : SchoolEntity
+{
+    public required string Name { get; set; }
+    public decimal Fare { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
 public class Student : SchoolEntity
 {
     public required string FullName { get; set; }
     public string? StudentNumber { get; set; }
+    public string? NationalId { get; set; }
+    public string? Phone { get; set; }
+    public string? Address { get; set; }
     public DateOnly? BornOn { get; set; }
     public Gender? Gender { get; set; }
     public bool IsActive { get; set; } = true;
+    /// <summary>Whether this student has a sibling enrolled in the school for discount purposes.</summary>
+    public bool HasSibling { get; set; }
+    /// <summary>Whether this student uses the school bus.</summary>
+    public bool BusSubscribed { get; set; }
+    /// <summary>The bus fare for this student, only when BusSubscribed is true.</summary>
+    public decimal? BusFee { get; set; }
+    /// <summary>The selected bus zone; the zone supplies the default fare.</summary>
+    public Guid? BusZoneId { get; set; }
+    public BusZone? BusZone { get; set; }
+    /// <summary>Overrides the current grade's tuition for this student when set.</summary>
+    public decimal? TuitionFeeOverride { get; set; }
+    /// <summary>Overrides the current grade's seat reservation fee for this student when set.</summary>
+    public decimal? SeatReservationFeeOverride { get; set; }
+    public List<StudentSibling> Siblings { get; set; } = [];
     public List<Enrollment> Enrollments { get; set; } = [];
     public List<StudentGuardian> Guardians { get; set; } = [];
+    public List<StudentInstallment> Installments { get; set; } = [];
+    public List<StudentPayment> Payments { get; set; } = [];
+}
+
+/// <summary>An amount the school expects on a particular date for one student.</summary>
+public class StudentInstallment : SchoolEntity
+{
+    public Guid StudentId { get; set; }
+    public Student? Student { get; set; }
+    public FeeKind Kind { get; set; }
+    public DateOnly DueOn { get; set; }
+    public decimal Amount { get; set; }
+    public string? Note { get; set; }
+    public List<StudentPayment> Payments { get; set; } = [];
+}
+
+/// <summary>A payment received from a student or their guardian.</summary>
+public class StudentPayment : SchoolEntity
+{
+    public Guid StudentId { get; set; }
+    public Student? Student { get; set; }
+    public Guid? InstallmentId { get; set; }
+    public StudentInstallment? Installment { get; set; }
+    public FeeKind Kind { get; set; }
+    public DateOnly PaidOn { get; set; }
+    public decimal Amount { get; set; }
+    /// <summary>Draft payments are kept for review but are not counted as paid.</summary>
+    public bool IsRecorded { get; set; } = true;
+    public string? Note { get; set; }
 }
 
 /// <summary>A student's place in a class for that class's academic year.</summary>
@@ -130,6 +207,15 @@ public class StudentGuardian : SchoolEntity
     public Guid GuardianId { get; set; }
     public Guardian? Guardian { get; set; }
     public string? Relation { get; set; }               // father, mother, ...
+}
+
+/// <summary>A two-way sibling link used to identify the students covered by the sibling discount.</summary>
+public class StudentSibling : SchoolEntity
+{
+    public Guid StudentId { get; set; }
+    public Student? Student { get; set; }
+    public Guid SiblingId { get; set; }
+    public Student? Sibling { get; set; }
 }
 
 public enum AssignmentKind { Daily = 0, Weekly = 1 }
@@ -192,6 +278,7 @@ public class StudentEvaluation : SchoolEntity
 }
 
 public enum AttendanceState { Present = 0, Absent = 1, Late = 2, Excused = 3 }
+public enum AttendanceReason { None = 0, Sick = 1, Weather = 2, Emergency = 3, Other = 4 }
 
 public class Attendance : SchoolEntity
 {
@@ -200,6 +287,8 @@ public class Attendance : SchoolEntity
     public Guid ClassRoomId { get; set; }
     public DateOnly Day { get; set; }
     public AttendanceState State { get; set; }
+    public AttendanceReason Reason { get; set; }
+    public string? Note { get; set; }
 }
 
 /// <summary>One teacher's salary for one month.</summary>

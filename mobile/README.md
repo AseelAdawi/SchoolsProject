@@ -1,4 +1,4 @@
-# Ghiras app
+# مدرستي app
 
 One Flutter app for the school's people; the account decides the screens:
 

@@ -1,15 +1,17 @@
 @inherits LayoutComponentBase
-@inject IConfiguration Configuration
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject IServiceScopeFactory ScopeFactory
 
 <AuthorizeView>
     <Authorized>
-        <div class="shell">
+        <div class="shell @ThemeClass">
             <aside class="side">
-                <div class="brand"><img src="logo.svg" alt="" width="34" height="34" />@Brand</div>
+                <div class="brand"><img src="logo-white-wordmark.png" alt="مدرستي" /></div>
                 <nav>
                     <NavLink href="" Match="NavLinkMatch.All">الرئيسية</NavLink>
                     @if (context.User.IsInRole(Roles.PlatformOwner))
                     {
+                        <NavLink href="platform" Match="NavLinkMatch.All">لوحة المنصة</NavLink>
                         <NavLink href="schools">المدارس</NavLink>
                     }
                     @if (context.User.IsInRole(Roles.SchoolAdmin))
@@ -18,7 +20,10 @@
                         <NavLink href="classes">الصفوف</NavLink>
                         <NavLink href="subjects">المواد</NavLink>
                         <NavLink href="teachers">المعلمون</NavLink>
+                        <NavLink href="guardians">الأهل</NavLink>
                         <NavLink href="students">الطلاب</NavLink>
+                        <NavLink href="attendance">الحضور والغياب</NavLink>
+                        <NavLink href="bus-zones">مناطق الباص</NavLink>
                         <NavLink href="timetable">جدول الحصص</NavLink>
                         <NavLink href="assignments">المهام</NavLink>
                         <span class="group">التواصل</span>
@@ -28,9 +33,16 @@
                         <NavLink href="radio">الإذاعة المدرسية</NavLink>
                         <NavLink href="meetings">الاجتماعات</NavLink>
                         <span class="group">الإدارة</span>
+                        <NavLink href="finance">المالية</NavLink>
                         <NavLink href="salaries">الرواتب</NavLink>
                         <NavLink href="supplies">المستلزمات</NavLink>
                         <NavLink href="reports">التقارير</NavLink>
+                        <NavLink href="settings">الإعدادات</NavLink>
+                    }
+                    @if (context.User.IsInRole(Roles.Teacher))
+                    {
+                        <span class="group">بوابة المعلم</span>
+                        <NavLink href="teacher">الرئيسية</NavLink>
                     }
                 </nav>
                 <form class="who" method="post" action="logout">
@@ -48,5 +60,27 @@
 </AuthorizeView>
 
 @code {
-    private string Brand => Configuration["Brand:Name"] ?? "غِراس";
+    private DashboardTheme theme = DashboardTheme.Light;
+    private string ThemeClass => theme == DashboardTheme.Dark ? "theme-dark" : "theme-light";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthenticationStateProvider.GetAuthenticationStateAsync()).User;
+        if (!user.IsInRole(Roles.SchoolAdmin)) return;
+        var schoolClaim = user.FindFirstValue(AppClaims.School);
+        if (Guid.TryParse(schoolClaim, out var schoolId))
+        {
+            try
+            {
+                using var scope = ScopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<SchoolsDbContext>();
+                theme = await db.Schools.Where(s => s.Id == schoolId).Select(s => s.DashboardTheme).SingleOrDefaultAsync();
+            }
+            catch (InvalidOperationException)
+            {
+                // The optional appearance setting must never prevent the dashboard from opening.
+                theme = DashboardTheme.Light;
+            }
+        }
+    }
 }

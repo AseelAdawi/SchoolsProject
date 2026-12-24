@@ -1,13 +1,17 @@
 @* The students of one section as a table; each row opens the student window to change that student. *@
 <table class="list inner">
-    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>تاريخ الميلاد</th><th>أولياء الأمور</th><th></th></tr></thead>
+    <thead><tr><th>الاسم</th><th>رقم الطالب</th><th>الرقم الوطني</th><th>هاتف الطالب</th><th>تاريخ الميلاد</th><th>القسط</th><th>الباص</th><th>أولياء الأمور</th><th></th></tr></thead>
     <tbody>
         @foreach (var student in Students)
         {
             <tr>
                 <td>@student.Name</td>
                 <td dir="ltr">@student.Number</td>
+                <td dir="ltr">@student.NationalId</td>
+                <td dir="ltr">@student.Phone</td>
                 <td>@student.BornOn?.Show()</td>
+                <td>@(student.TuitionFee is { } tuition ? tuition.Money() : "غير محدد")</td>
+                <td>@(student.BusSubscribed ? $"مشترك — {student.BusZoneName ?? "بدون منطقة"} — {student.BusFee?.Money()}" : "لا")</td>
                 <td>
                     @if (student.Guardians.Count == 0)
                     {
@@ -19,8 +23,10 @@
                     }
                 </td>
                 <td class="actions">
-                    <button type="button" class="small" onclick="openStudent(this)" data-id="@student.Id" data-name="@student.Name" data-number="@student.Number"
-                            data-born="@student.BornOn.Field()" data-gender="@student.Gender" data-room="@student.RoomId">تعديل</button>
+                    <button type="button" class="small" onclick="openStudent(this)" data-id="@student.Id" data-name="@student.Name" data-number="@student.Number" data-nationalid="@student.NationalId" data-phone="@student.Phone" data-address="@student.Address"
+                            data-born="@student.BornOn.Field()" data-gender="@student.Gender" data-room="@student.RoomId"
+                            data-sibling="@student.HasSibling.ToString().ToLowerInvariant()" data-siblings="@string.Join(',', student.SiblingIds)" data-bus="@student.BusSubscribed.ToString().ToLowerInvariant()" data-busfee="@student.BusFee.Field()" data-buszone="@student.BusZoneId"
+                            data-tuition="@student.TuitionFee.Field()">تعديل</button>
                 </td>
             </tr>
         }
@@ -31,5 +37,5 @@
     [Parameter, EditorRequired] public List<Row> Students { get; set; } = [];
 
     /// <summary>A student as the page lists them. RoomId is this year's section, if any.</summary>
-    public sealed record Row(Guid Id, string Name, string? Number, DateOnly? BornOn, int? Gender, Guid? RoomId, List<string> Guardians);
+    public sealed record Row(Guid Id, string Name, string? Number, string? NationalId, string? Phone, string? Address, DateOnly? BornOn, int? Gender, Guid? RoomId, decimal? TuitionFee, bool HasSibling, List<Guid> SiblingIds, bool BusSubscribed, decimal? BusFee, Guid? BusZoneId, string? BusZoneName, List<string> Guardians);
 }

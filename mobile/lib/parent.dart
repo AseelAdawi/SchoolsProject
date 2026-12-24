@@ -22,7 +22,7 @@ class _ParentHomeState extends State<ParentHome> {
         builder: (context, children, _) {
           if (children.isEmpty) {
             return Scaffold(
-              appBar: AppBar(title: const Text('غِراس'), actions: const [AccountButton(), SizedBox(width: 8)]),
+              appBar: AppBar(title: const Text('مدرستي'), actions: const [AccountButton(), SizedBox(width: 8)]),
               body: const Center(child: EmptyView('لم يُربط حسابك بأبنائك بعد. راجع إدارة المدرسة.', art: 'garden')),
             );
           }

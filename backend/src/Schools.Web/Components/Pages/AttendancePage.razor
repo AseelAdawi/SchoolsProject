@@ -1,0 +1,230 @@
+@page "/attendance"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الحضور والغياب</PageTitle>
+
+<header class="titled attendance-header">
+    <div>
+        <h1>الحضور والغياب</h1>
+        <p class="muted">تسجيل حضور الطلاب يدويًا حسب الشعبة والتاريخ.</p>
+    </div>
+</header>
+
+<section class="card attendance-toolbar">
+    <form method="get" class="pick attendance-filters">
+        <label>الشعبة
+            <select name="classRoomId" onchange="this.form.submit()">
+                @if (rooms.Count == 0)
+                {
+                    <option value="">لا توجد شعب حالية</option>
+                }
+                @foreach (var room in rooms)
+                {
+                    <option value="@room.Id" selected="@(room.Id == selectedClassId)">@room.Label</option>
+                }
+            </select>
+        </label>
+        <label>التاريخ
+            <input name="day" value="@Ui.Field((DateOnly?)Day)" type="date" onchange="this.form.submit()" />
+        </label>
+        <label class="attendance-student-search">بحث باسم الطالب
+            <input name="q" value="@Search" placeholder="اكتب اسم الطالب" autocomplete="off" />
+        </label>
+        <button type="submit" class="small">بحث</button>
+        @if (!string.IsNullOrWhiteSpace(Search))
+        {
+            <a class="button-link compact" href="attendance?classRoomId=@selectedClassId&day=@Ui.Field((DateOnly?)Day)">مسح البحث</a>
+        }
+    </form>
+</section>
+
+@if (rooms.Count == 0)
+{
+    <p class="card muted">أضف صفوفًا وشعبًا أولًا من صفحة <a href="classes">الصفوف</a>.</p>
+}
+else if (currentRoom is null)
+{
+    <p class="card error" role="alert">الشعبة المحددة غير موجودة ضمن السنة الدراسية الحالية.</p>
+}
+else
+{
+    <section id="attendance-list" class="card attendance-card">
+        <header class="attendance-card-header">
+            <div>
+                <h2>@currentRoom.Label</h2>
+                <p class="muted">@Day.Show() · @rows.Count طالبًا</p>
+            </div>
+            <div class="attendance-summary" aria-label="ملخص الحضور">
+                <span class="attendance-stat present"><strong>@Count(AttendanceState.Present)</strong> حاضر</span>
+                <span class="attendance-stat absent"><strong>@Count(AttendanceState.Absent)</strong> غائب</span>
+            </div>
+        </header>
+
+        @if (rows.Count == 0)
+        {
+            <p class="muted">لا يوجد طلاب نشطون مسجلون في هذه الشعبة.</p>
+        }
+        else
+        {
+            <form method="post" @formname="attendance" @onsubmit="SaveAsync">
+                <AntiforgeryToken />
+                <input type="hidden" name="Attendance.ClassRoomId" value="@selectedClassId" />
+                <input type="hidden" name="Attendance.Day" value="@Ui.Field((DateOnly?)Day)" />
+                <table class="list attendance-table">
+                    <thead>
+                        <tr><th>#</th><th>الطالب</th><th>الحالة</th><th>سبب الغياب وملاحظته</th></tr>
+                    </thead>
+                    <tbody>
+                    @for (var index = 0; index < rows.Count; index++)
+                    {
+                        var row = rows[index];
+                        <tr>
+                            <td class="muted">@(index + 1)</td>
+                            <td><strong>@row.Name</strong>@if (!string.IsNullOrWhiteSpace(row.Number)) { <small class="muted"> · @row.Number</small> }</td>
+                            <td>
+                                <div class="attendance-choice">
+                                    <label class="attendance-choice-present"><input type="radio" name="Attendance.Rows[@index].State" value="0" checked="@(row.State == AttendanceState.Present)" onchange="toggleAttendanceReason(this)" /> حاضر</label>
+                                    <label class="attendance-choice-absent"><input type="radio" name="Attendance.Rows[@index].State" value="1" checked="@(row.State == AttendanceState.Absent)" onchange="toggleAttendanceReason(this)" /> غائب</label>
+                                </div>
+                                <input type="hidden" name="Attendance.Rows[@index].StudentId" value="@row.StudentId" />
+                            </td>
+                            <td>
+                                <div class="attendance-absence-details" hidden="@(row.State != AttendanceState.Absent)">
+                                    <select name="Attendance.Rows[@index].Reason">
+                                        <option value="0" selected="@(row.Reason == AttendanceReason.None)">اختر السبب</option>
+                                        <option value="1" selected="@(row.Reason == AttendanceReason.Sick)">مريض</option>
+                                        <option value="2" selected="@(row.Reason == AttendanceReason.Weather)">الأحوال الجوية</option>
+                                        <option value="3" selected="@(row.Reason == AttendanceReason.Emergency)">ظرف طارئ</option>
+                                        <option value="4" selected="@(row.Reason == AttendanceReason.Other)">سبب آخر</option>
+                                    </select>
+                                    <input name="Attendance.Rows[@index].Note" value="@row.Note" maxlength="250" placeholder="ملاحظة اختيارية" />
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+                <div class="buttons attendance-actions">
+                    <button type="submit" class="primary">حفظ الحضور</button>
+                </div>
+            </form>
+        }
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "classRoomId")] private Guid? ClassRoomId { get; set; }
+    [SupplyParameterFromQuery(Name = "day")] private DateOnly? DayQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "q")] private string? Search { get; set; }
+    [SupplyParameterFromForm(Name = "Attendance", FormName = "attendance")] private AttendanceForm? PostedAttendance { get; set; }
+
+    private DateOnly Day => DayQuery ?? Ui.Today;
+    private Guid selectedClassId;
+    private List<ClassChoice> rooms = [];
+    private ClassChoice? currentRoom;
+    private List<StudentRow> rows = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        rooms = await Db.ClassRooms
+            .Where(c => c.AcademicYear!.IsCurrent)
+            .OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
+            .Select(c => new ClassChoice(c.Id, c.GradeLevel!.Name + " - " + c.Name))
+            .ToListAsync();
+
+        selectedClassId = ClassRoomId is { } requested && rooms.Any(r => r.Id == requested)
+            ? requested
+            : rooms.FirstOrDefault()?.Id ?? Guid.Empty;
+        currentRoom = rooms.FirstOrDefault(r => r.Id == selectedClassId);
+        if (currentRoom is null) return;
+
+        var existing = await Db.Attendances
+            .Where(a => a.ClassRoomId == selectedClassId && a.Day == Day)
+            .ToDictionaryAsync(a => a.StudentId);
+
+        var studentQuery = Db.Enrollments
+            .Where(e => e.ClassRoomId == selectedClassId && e.Student!.IsActive);
+        if (!string.IsNullOrWhiteSpace(Search)) studentQuery = studentQuery.Where(e => e.Student!.FullName.Contains(Search.Trim()));
+        var students = await studentQuery
+            .OrderBy(e => e.Student!.FullName)
+            .Select(e => new { e.StudentId, e.Student!.FullName, e.Student.StudentNumber })
+            .ToListAsync();
+
+        rows = students.Select(s => existing.TryGetValue(s.StudentId, out var attendance)
+            ? new StudentRow(s.StudentId, s.FullName, s.StudentNumber, attendance.State == AttendanceState.Present ? AttendanceState.Present : AttendanceState.Absent, attendance.Reason, attendance.Note)
+            : new StudentRow(s.StudentId, s.FullName, s.StudentNumber, AttendanceState.Present, AttendanceReason.None, null))
+            .ToList();
+    }
+
+    private int Count(AttendanceState state) => rows.Count(r => r.State == state);
+
+    private async Task SaveAsync()
+    {
+        if (PostedAttendance is null || PostedAttendance.ClassRoomId == Guid.Empty || PostedAttendance.Day == default)
+        {
+            Navigation.NavigateTo("/attendance");
+            return;
+        }
+
+        var roomIsCurrent = await Db.ClassRooms.AnyAsync(c => c.Id == PostedAttendance.ClassRoomId && c.AcademicYear!.IsCurrent);
+        if (!roomIsCurrent)
+        {
+            Navigation.NavigateTo("/attendance");
+            return;
+        }
+
+        var students = await Db.Enrollments
+            .Where(e => e.ClassRoomId == PostedAttendance.ClassRoomId && e.Student!.IsActive)
+            .Select(e => e.StudentId)
+            .ToListAsync();
+        var allowed = students.ToHashSet();
+        var submitted = PostedAttendance.Rows.Where(r => allowed.Contains(r.StudentId)).ToList();
+        var existing = await Db.Attendances
+            .Where(a => a.ClassRoomId == PostedAttendance.ClassRoomId && a.Day == PostedAttendance.Day)
+            .ToDictionaryAsync(a => a.StudentId);
+
+        foreach (var studentId in students)
+        {
+            var input = submitted.FirstOrDefault(r => r.StudentId == studentId);
+            if (input is null) continue;
+            if (!Enum.IsDefined(input.State)) input.State = AttendanceState.Present;
+            if (!existing.TryGetValue(studentId, out var attendance))
+            {
+                Db.Attendances.Add(attendance = new Attendance
+                {
+                    StudentId = studentId,
+                    ClassRoomId = PostedAttendance.ClassRoomId,
+                    Day = PostedAttendance.Day
+                });
+            }
+            attendance.State = input.State;
+            attendance.Reason = input.State == AttendanceState.Absent && Enum.IsDefined(input.Reason) ? input.Reason : AttendanceReason.None;
+            attendance.Note = string.IsNullOrWhiteSpace(input.Note) ? null : input.Note.Trim();
+            if (attendance.State != AttendanceState.Absent) attendance.Note = null;
+        }
+
+        await Db.SaveChangesAsync();
+        var search = string.IsNullOrWhiteSpace(Search) ? "" : $"&q={Uri.EscapeDataString(Search.Trim())}";
+        Navigation.NavigateTo($"/attendance?classRoomId={PostedAttendance.ClassRoomId}&day={PostedAttendance.Day:yyyy-MM-dd}{search}#attendance-list");
+    }
+
+    private sealed record ClassChoice(Guid Id, string Label);
+    private sealed record StudentRow(Guid StudentId, string Name, string? Number, AttendanceState State, AttendanceReason Reason, string? Note);
+
+    private sealed class AttendanceForm
+    {
+        public Guid ClassRoomId { get; set; }
+        public DateOnly Day { get; set; }
+        public List<AttendanceInput> Rows { get; set; } = [];
+    }
+
+    private sealed class AttendanceInput
+    {
+        public Guid StudentId { get; set; }
+        public AttendanceState State { get; set; }
+        public AttendanceReason Reason { get; set; }
+        public string? Note { get; set; }
+    }
+}

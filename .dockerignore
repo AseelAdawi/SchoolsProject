@@ -1,0 +1,14 @@
+.git
+.github
+.gitignore
+.local-postgres
+outputs
+backend/**/bin
+backend/**/obj
+mobile/.dart_tool
+mobile/build
+mobile/.gradle
+mobile/android/.gradle
+mobile/ios/Pods
+*.user
+*.log

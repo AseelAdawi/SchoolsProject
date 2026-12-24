@@ -1,4 +1,4 @@
-# Ghiras Security Execution Plan
+# مدرستي Security Execution Plan
 
 Status: staged implementation checklist
 Version: 0.1

@@ -1,4 +1,4 @@
-# Ghiras (غِراس)
+# مدرستي
 
 A platform for running schools: classes, teachers and their salaries, students,
 homework, exams and marks, supplies and reports, with a web dashboard for the

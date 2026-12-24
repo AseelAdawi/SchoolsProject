@@ -10,6 +10,18 @@
     <button type="button" class="primary" onclick="openForm('new-teacher', null)">إضافة معلم</button>
 </header>
 
+<div class="students-query-row teacher-query-row">
+    <form class="student-search" method="get" role="search">
+        <input class="toolbar-search" name="q" value="@Search" placeholder="اسم المعلم أو رقم الهاتف" autofocus />
+        <button type="submit" class="search-button" title="بحث" aria-label="بحث">⌕</button>
+    </form>
+    @if (SearchActive)
+    {
+        <span class="muted">نتائج البحث عن «@Search»: @teachers.Count</span>
+        <a class="button-link compact" href="teachers">مسح البحث</a>
+    }
+</div>
+
 @if (error is not null && open is null)
 {
     <p class="error" role="alert">@error</p>
@@ -53,8 +65,6 @@
             {
                 <span>@day.Name()، الحصة @period (@PeriodStart(period).ToString("HH:mm") - @PeriodStart(period + 1).ToString("HH:mm")).</span>
             }
-            الدوام يبدأ @(school!.DayStartsAt.ToString("HH:mm")) والحصة @(school.PeriodMinutes) دقيقة.
-            <button type="button" class="link dark" onclick="document.getElementById('times').showModal()">تعديل</button>
         </p>
         <div class="free-columns">
             <div>
@@ -149,7 +159,7 @@
     <form class="form" method="post" @formname="add-account" @onsubmit="AddAccountAsync">
         <AntiforgeryToken />
         <h2>حساب دخول للتطبيق</h2>
-        <p class="muted">يدخل به المعلم إلى تطبيق غِراس ليرى حصصه ويكتب المهام ويدخل العلامات.</p>
+        <p class="muted">يدخل به المعلم إلى تطبيق مدرستي ليرى حصصه ويكتب المهام ويدخل العلامات.</p>
         @if (error is not null && open == "account")
         {
             <p class="error" role="alert">@error</p>
@@ -171,27 +181,6 @@
     </form>
 </dialog>
 
-@if (school is not null)
-{
-    <dialog id="times" class="modal" open="@(open == "times")">
-        <form class="form" method="post" @formname="times" @onsubmit="SaveTimesAsync">
-            <AntiforgeryToken />
-            <h2>أوقات الحصص</h2>
-            <p class="muted">منها تُعرف الحصة الحالية. الاستراحات غير محسوبة: الحصص متتالية من بداية الدوام.</p>
-            @if (error is not null && open == "times")
-            {
-                <p class="error" role="alert">@error</p>
-            }
-            <label>بداية الحصة الأولى <input name="Times.StartsAt" value="@((Times.StartsAt ?? school.DayStartsAt).ToString("HH:mm"))" type="time" required dir="ltr" /></label>
-            <label>مدة الحصة بالدقائق <input name="Times.Minutes" value="@(Times.Minutes ?? school.PeriodMinutes)" type="number" min="20" max="120" required dir="ltr" /></label>
-            <div class="buttons">
-                <button type="submit" class="primary">حفظ</button>
-                <a class="cancel" href="teachers" onclick="return closeModal(this)">إلغاء</a>
-            </div>
-        </form>
-    </dialog>
-}
-
 @code {
     [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
     /// <summary>The day (0 Sunday to 6 Saturday) and period to look at; without them, now.</summary>
@@ -201,8 +190,6 @@
     private NewTeacher Input => PostedInput ??= new();
     [SupplyParameterFromForm(Name = "Account", FormName = "add-account")] private NewAccount? PostedAccount { get; set; }
     private NewAccount Account => PostedAccount ??= new();
-    [SupplyParameterFromForm(Name = "Times", FormName = "times")] private NewTimes? PostedTimes { get; set; }
-    private NewTimes Times => PostedTimes ??= new();
 
     private School? school;
     private List<Row> teachers = [];
@@ -210,8 +197,10 @@
     private List<Lesson> busy = [];
     private DayOfWeek day;
     private int period, periods;
+    [SupplyParameterFromQuery(Name = "q")] private string? Search { get; set; }
     /// <summary>True when the day and period shown are the ones going on right now.</summary>
     private bool isNow;
+    private bool SearchActive => !string.IsNullOrWhiteSpace(Search);
     private string? error;
     /// <summary>The window to show again when what was entered in it is refused.</summary>
     private string? open;
@@ -234,7 +223,14 @@
             .Select(l => new { TeacherId = l.TeacherId!.Value, Grade = l.ClassRoom!.GradeLevel!.Name, l.ClassRoom.GradeLevel.Order, Section = l.ClassRoom.Name })
             .Distinct().ToListAsync();
 
-        teachers = (await Db.Teachers.Where(t => t.IsActive).OrderBy(t => t.FullName)
+        var teacherQuery = Db.Teachers.Where(t => t.IsActive);
+        if (SearchActive)
+        {
+            var search = Search!.Trim();
+            teacherQuery = teacherQuery.Where(t => t.FullName.Contains(search)
+                || (t.Phone != null && t.Phone.Contains(search)));
+        }
+        teachers = (await teacherQuery.OrderBy(t => t.FullName)
                 .Select(t => new { t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary, Email = Db.Users.Where(u => u.Id == t.UserId).Select(u => u.Email).FirstOrDefault() })
                 .ToListAsync())
             .Select(t => new Row(t.Id, t.FullName, t.Specialty, t.Phone, t.BaseSalary, t.Email,
@@ -328,19 +324,6 @@
         return true;
     }
 
-    private async Task SaveTimesAsync()
-    {
-        open = "times";
-        if (Times.StartsAt is not { } startsAt || Times.Minutes is not (>= 20 and <= 120))
-        {
-            error = "اكتب وقت بداية الدوام ومدة الحصة من 20 إلى 120 دقيقة.";
-            return;
-        }
-        (school!.DayStartsAt, school.PeriodMinutes) = (startsAt, Times.Minutes.Value);
-        await Db.SaveChangesAsync();
-        Navigation.NavigateTo("/teachers");
-    }
-
     private sealed record Row(Guid Id, string FullName, string? Specialty, string? Phone, decimal BaseSalary, string? Email, int Periods, string Classes);
     private sealed record Lesson(string Teacher, string Class, string Subject, string Color);
 
@@ -357,5 +340,4 @@
     }
 
     private sealed class NewAccount { public Guid TeacherId { get; set; } public string? Email { get; set; } public string? Password { get; set; } }
-    private sealed class NewTimes { public TimeOnly? StartsAt { get; set; } public int? Minutes { get; set; } }
 }

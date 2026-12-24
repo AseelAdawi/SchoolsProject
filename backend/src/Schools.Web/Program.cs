@@ -79,9 +79,12 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
 
+app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "schools" }));
 app.MapStaticAssets();
 app.MapRazorComponents<App>();
 app.MapApi();
+app.MapStudentImport();
+app.MapStudentExport();
 
 // The schema is updated on start only on a developer's machine and in tests;
 // production is migrated deliberately with `--migrate`.

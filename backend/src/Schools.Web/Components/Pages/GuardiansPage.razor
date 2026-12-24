@@ -1,0 +1,267 @@
+@page "/guardians"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject UserManager<AppUser> Users
+@inject NavigationManager Navigation
+
+<PageTitle>الأهل</PageTitle>
+<header class="titled">
+    <div>
+        <h1>الأهل</h1>
+        <p class="muted">حسابات أولياء الأمور والطلاب المرتبطون بها.</p>
+    </div>
+    <button type="button" class="primary" onclick="openForm('new-guardian', null)">إضافة ولي أمر</button>
+</header>
+
+<div class="students-query-row guardian-query-row">
+    <form class="student-search" method="get" role="search">
+        <input class="toolbar-search" name="q" value="@Search" placeholder="اسم ولي الأمر أو رقم الهاتف" autofocus />
+        <button type="submit" class="search-button" title="بحث" aria-label="بحث">⌕</button>
+    </form>
+    @if (SearchActive)
+    {
+        <span class="muted">نتائج البحث عن «@Search»: @guardians.Count</span>
+        <a class="button-link compact" href="guardians">مسح البحث</a>
+    }
+</div>
+
+@if (error is not null && !open)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+@if (guardians.Count > 0)
+{
+    <table class="list">
+        <thead>
+            <tr><th>ولي الأمر</th><th>الهاتف</th><th>حساب التطبيق</th><th>الطلاب</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var guardian in guardians)
+            {
+                <tr>
+                    <td><strong>@guardian.FullName</strong></td>
+                    <td dir="ltr">@(guardian.Phone ?? "—")</td>
+                    <td>
+                        @if (guardian.Email is null)
+                        {
+                            <button type="button" class="small" onclick="openForm('new-guardian', this)"
+                                    data-edit="@(Ui.Edit(("Input.GuardianId", guardian.Id), ("Input.FullName", guardian.FullName), ("Input.Phone", guardian.Phone)))">إنشاء حساب</button>
+                        }
+                        else
+                        {
+                            <span dir="ltr">@guardian.Email</span>
+                        }
+                    </td>
+                    <td>@(guardian.Children.Length == 0 ? "لا يوجد" : guardian.Children)</td>
+                    <td class="actions">
+                        <a class="button-link" href="students?q=@Uri.EscapeDataString(guardian.FullName)">عرض الطلاب</a>
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+else
+{
+    <p class="card muted">لا يوجد أولياء أمور بعد. أضف ولي الأمر واربطه بالطالب أو الطلاب.</p>
+}
+
+<dialog id="new-guardian" class="modal wide" open="@open">
+    <form class="form @(Input.GuardianId is null ? null : "editing")" method="post" @formname="add-guardian" @onsubmit="AddAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة ولي أمر" data-edit="إنشاء حساب ولي الأمر">@(Input.GuardianId is null ? "إضافة ولي أمر" : "إنشاء حساب ولي الأمر")</h2>
+        @if (error is not null && open)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Input.GuardianId" value="@Input.GuardianId" />
+        <div class="grid two">
+            <label>اسم ولي الأمر
+                <input name="Input.FullName" value="@Input.FullName" required maxlength="120" autofocus />
+            </label>
+            <label>الهاتف
+                <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" />
+            </label>
+            <label>البريد الإلكتروني للحساب
+                <input name="Input.Email" value="@Input.Email" type="email" required maxlength="120" dir="ltr" autocomplete="off" />
+            </label>
+            <label>كلمة المرور
+                <input name="Input.Password" type="password" required minlength="8" dir="ltr" autocomplete="new-password" />
+            </label>
+            <label>صلة القرابة
+                <input name="Input.Relation" value="@Input.Relation" maxlength="30" placeholder="الأب أو الأم" />
+            </label>
+        </div>
+        <div class="new-only form">
+            <label>الطلاب المرتبطون بولي الأمر
+                <select name="Input.StudentIds" multiple size="6">
+                    @foreach (var student in studentChoices)
+                    {
+                        <option value="@student.Id" selected="@(Input.StudentIds.Contains(student.Id))">@student.Name — @student.Class</option>
+                    }
+                </select>
+            </label>
+            <small class="muted">يمكن اختيار أكثر من طالب بالضغط على Ctrl أثناء الاختيار.</small>
+        </div>
+        <p class="muted edit-only">الحساب موجود كملف ولي أمر. لإضافة طالب آخر استخدم حقل ولي الأمر في تعديل الطالب، واكتب البريد نفسه.</p>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ الحساب</button>
+            <a class="cancel" href="guardians" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "q")] private string? Search { get; set; }
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-guardian")] private GuardianForm? PostedInput { get; set; }
+    private GuardianForm Input => PostedInput ??= new();
+
+    private List<Row> guardians = [];
+    private List<StudentChoice> studentChoices = [];
+    private string? error;
+    private bool open;
+    private Guid schoolId;
+    private bool SearchActive => !string.IsNullOrWhiteSpace(Search);
+
+    protected override async Task OnInitializedAsync()
+    {
+        schoolId = Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        var profileQuery = Db.Guardians.AsQueryable();
+        if (SearchActive)
+        {
+            var search = Search!.Trim();
+            profileQuery = profileQuery.Where(g => g.FullName.Contains(search)
+                || (g.Phone != null && g.Phone.Contains(search)));
+        }
+        var profiles = await profileQuery.OrderBy(g => g.FullName)
+            .Select(g => new
+            {
+                g.Id,
+                g.FullName,
+                g.Phone,
+                Email = Db.Users.Where(u => u.Id == g.UserId).Select(u => u.Email).FirstOrDefault(),
+            }).ToListAsync();
+        var links = await Db.StudentGuardians
+            .Select(link => new { link.GuardianId, Student = link.Student!.FullName })
+            .ToListAsync();
+        guardians = profiles.Select(profile => new Row(profile.Id, profile.FullName, profile.Phone, profile.Email,
+            string.Join("، ", links.Where(link => link.GuardianId == profile.Id).Select(link => link.Student).OrderBy(name => name))))
+            .ToList();
+        studentChoices = await Db.Students.Where(s => s.IsActive)
+            .OrderBy(s => s.FullName)
+            .Select(s => new StudentChoice(s.Id, s.FullName,
+                s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent)
+                    .Select(e => e.ClassRoom!.GradeLevel!.Name + " - " + e.ClassRoom.Name).FirstOrDefault() ?? "بلا شعبة"))
+            .ToListAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        open = true;
+        var name = Input.FullName?.Trim();
+        var email = Input.Email?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email))
+        {
+            error = "اكتب اسم ولي الأمر والبريد الإلكتروني.";
+            return;
+        }
+
+        var selectedStudentIds = Input.GuardianId is null
+            ? Input.StudentIds.Distinct().ToList()
+            : [];
+        var selectedStudents = await Db.Students
+            .Where(s => s.IsActive && selectedStudentIds.Contains(s.Id))
+            .ToListAsync();
+        if (selectedStudents.Count != selectedStudentIds.Count)
+        {
+            error = "يوجد طالب غير صالح للاختيار.";
+            return;
+        }
+
+        var existingUser = await Users.FindByEmailAsync(email);
+        if (existingUser is not null)
+        {
+            error = "هذا البريد الإلكتروني مستخدم من قبل.";
+            return;
+        }
+
+        var guardian = Input.GuardianId is { } guardianId
+            ? await Db.Guardians.SingleOrDefaultAsync(g => g.Id == guardianId)
+            : null;
+        if (Input.GuardianId is not null && guardian is null)
+        {
+            error = "ولي الأمر غير موجود.";
+            return;
+        }
+        if (guardian?.UserId is not null)
+        {
+            error = "ولي الأمر لديه حساب بالفعل.";
+            return;
+        }
+
+        await using var transaction = await Db.Database.BeginTransactionAsync();
+        var user = new AppUser { UserName = email, Email = email, FullName = name, SchoolId = schoolId };
+        var created = await Users.CreateAsync(user, Input.Password ?? "");
+        if (!created.Succeeded)
+        {
+            error = "تعذر إنشاء الحساب: كلمة المرور يجب أن تكون 8 أحرف على الأقل وفيها حرف صغير ورقم.";
+            await transaction.RollbackAsync();
+            return;
+        }
+        await Users.AddToRoleAsync(user, Roles.Guardian);
+
+        if (guardian is null)
+        {
+            guardian = new Guardian
+            {
+                FullName = name,
+                Phone = string.IsNullOrWhiteSpace(Input.Phone) ? null : Input.Phone.Trim(),
+                UserId = user.Id,
+            };
+            Db.Guardians.Add(guardian);
+        }
+        else
+        {
+            guardian.FullName = name;
+            guardian.Phone = string.IsNullOrWhiteSpace(Input.Phone) ? null : Input.Phone.Trim();
+            guardian.UserId = user.Id;
+        }
+        await Db.SaveChangesAsync();
+
+        foreach (var student in selectedStudents)
+        {
+            if (await Db.StudentGuardians.AnyAsync(link => link.StudentId == student.Id && link.GuardianId == guardian.Id))
+                continue;
+            Db.StudentGuardians.Add(new StudentGuardian
+            {
+                StudentId = student.Id,
+                GuardianId = guardian.Id,
+                Relation = string.IsNullOrWhiteSpace(Input.Relation) ? null : Input.Relation.Trim(),
+            });
+        }
+        await Db.SaveChangesAsync();
+        await transaction.CommitAsync();
+        Navigation.NavigateTo("/guardians");
+    }
+
+    private sealed record Row(Guid Id, string FullName, string? Phone, string? Email, string Children);
+    private sealed record StudentChoice(Guid Id, string Name, string Class);
+
+    private sealed class GuardianForm
+    {
+        public Guid? GuardianId { get; set; }
+        public string? FullName { get; set; }
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public string? Password { get; set; }
+        public string? Relation { get; set; }
+        public List<Guid> StudentIds { get; set; } = [];
+    }
+}

@@ -1,0 +1,204 @@
+@page "/settings"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>الإعدادات</PageTitle>
+<header class="titled">
+    <div>
+        <h1>الإعدادات</h1>
+        <p class="muted">إعدادات المدرسة التي تُحفظ مرة واحدة وتُستخدم تلقائيًا في بقية الأقسام.</p>
+    </div>
+</header>
+
+@if (school is null)
+{
+    <p class="card muted">جارٍ تحميل الإعدادات...</p>
+}
+else
+{
+    @if (!string.IsNullOrWhiteSpace(error))
+    {
+        <p class="error notice" role="alert">@error</p>
+    }
+    <form class="card form" method="post" @formname="save-settings" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2>بيانات المدرسة</h2>
+        <div class="grid two">
+            <label>اسم المدرسة <input name="Input.Name" value="@Input.Name" required maxlength="120" /></label>
+            <label>العنوان / المدينة <input name="Input.City" value="@Input.City" maxlength="120" /></label>
+            <label>هاتف المدرسة <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
+        </div>
+
+        <h2 class="spaced">الإعدادات المالية</h2>
+        <div class="grid two">
+            <label>سياسة الدفع
+                <select name="Input.PaymentPolicy">
+                    <option value="0" selected="@(Input.PaymentPolicy == PaymentPolicy.CashOnly)">دفعة واحدة / نقدًا فقط</option>
+                    <option value="1" selected="@(Input.PaymentPolicy == PaymentPolicy.InstallmentsAllowed)">السماح بالتقسيط</option>
+                </select>
+            </label>
+            <label>خصم الإخوة الافتراضي (%)
+                <input name="Input.SiblingDiscountPercent" value="@Input.SiblingDiscountPercent.Field()" type="number" min="0" max="100" step="0.01" inputmode="decimal" dir="ltr" />
+            </label>
+            <label>العملة
+                <input name="Input.CurrencySymbol" value="@Input.CurrencySymbol" maxlength="5" placeholder="₪" />
+            </label>
+            <label>المنازل العشرية للمبالغ
+                <input name="Input.AmountDecimals" value="@Input.AmountDecimals" type="number" min="0" max="4" step="1" dir="ltr" />
+            </label>
+        </div>
+        <label class="check"><input name="Input.FinancialRemindersEnabled" type="checkbox" value="true" checked="@(Input.FinancialRemindersEnabled ? "checked" : null)" /> إظهار تنبيهات الأقساط المتأخرة</label>
+        @if (school.SeatReservationFee is { } seatFee && error is null)
+        {
+            <div id="seat-fee-view" class="setting-summary">
+                <div><span class="muted">رسوم حجز المقعد الحالية</span><strong>@seatFee.Money()</strong></div>
+                <button type="button" class="small" onclick="editSeatFee()" title="تعديل رسوم حجز المقعد" aria-label="تعديل رسوم حجز المقعد">✎ تعديل</button>
+            </div>
+        }
+        <div id="seat-fee-editor" class="setting-editor" hidden="@(school.SeatReservationFee is not null && error is null ? "hidden" : null)">
+            <label>رسوم حجز المقعد الافتراضية
+                <input name="Input.SeatReservationFee" value="@Input.SeatReservationFee.Field()" type="number" min="0" step="0.01" dir="ltr" placeholder="تُطبّق على جميع الطلاب" />
+            </label>
+        </div>
+
+        <h2 class="spaced">إعدادات الدوام</h2>
+        <div class="grid two">
+            <label>بداية الحصة الأولى
+                <input name="Input.DayStartsAt" value="@Input.DayStartsAt.ToString("HH:mm")" type="time" required dir="ltr" />
+            </label>
+            <label>مدة الحصة بالدقائق
+                <input name="Input.PeriodMinutes" value="@Input.PeriodMinutes" type="number" min="20" max="120" required dir="ltr" />
+            </label>
+            <label>عدد الحصص في اليوم
+                <input name="Input.PeriodsPerDay" value="@Input.PeriodsPerDay" type="number" min="1" max="12" step="1" required dir="ltr" />
+            </label>
+        </div>
+        <fieldset class="working-days">
+            <legend>أيام الدوام الأسبوعية</legend>
+            <div class="working-days-options">
+                @foreach (var day in Ui.AllDays)
+                {
+                    <label class="check"><input type="checkbox" name="Input.WorkingDays" value="@((int)day)" checked="@(Input.WorkingDays.Contains((int)day) ? "checked" : null)" /> @day.Name()</label>
+                }
+            </div>
+            <p class="muted">أزل تحديد يوم العطلة الأسبوعية، ولن يظهر في الجداول أو الجدولة التلقائية.</p>
+        </fieldset>
+
+        <h2 class="spaced">مظهر لوحة التحكم</h2>
+        <label>المظهر
+            <select name="Input.DashboardTheme">
+                <option value="0" selected="@(Input.DashboardTheme == DashboardTheme.Light)">الوضع الفاتح</option>
+                <option value="1" selected="@(Input.DashboardTheme == DashboardTheme.Dark)">الوضع الداكن</option>
+            </select>
+        </label>
+        <div class="buttons"><button type="submit" class="primary">حفظ الإعدادات</button></div>
+    </form>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromForm(Name = "Input", FormName = "save-settings")] private SettingsInput? PostedInput { get; set; }
+
+    private SettingsInput Input => PostedInput ??= new();
+    private School? school;
+    private string? error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await Auth).User;
+        var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+        school = await Db.Schools.SingleAsync(s => s.Id == schoolId);
+        if (PostedInput is null)
+        {
+            Input.PaymentPolicy = school.PaymentPolicy;
+            Input.SeatReservationFee = school.SeatReservationFee;
+            Input.DashboardTheme = school.DashboardTheme;
+            Input.Name = school.Name;
+            Input.City = school.City;
+            Input.Phone = school.Phone;
+            Input.FinancialRemindersEnabled = school.FinancialRemindersEnabled;
+            Input.SiblingDiscountPercent = school.SiblingDiscountPercent;
+            Input.CurrencySymbol = school.CurrencySymbol;
+            Input.AmountDecimals = school.AmountDecimals;
+            Input.DayStartsAt = school.DayStartsAt;
+            Input.PeriodMinutes = school.PeriodMinutes;
+            Input.PeriodsPerDay = school.PeriodsPerDay;
+            Input.WorkingDays = Ui.WorkingDays(school.WorkingDays).Select(day => (int)day).ToList();
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (school is null) return;
+        if (Input.SeatReservationFee is < 0)
+        {
+            error = "رسوم حجز المقعد لا يمكن أن تكون سالبة.";
+            return;
+        }
+        if (Input.SiblingDiscountPercent is < 0 or > 100)
+        {
+            error = "خصم الإخوة يجب أن يكون بين صفر و100 بالمئة.";
+            return;
+        }
+        if (Input.AmountDecimals is < 0 or > 4)
+        {
+            error = "عدد المنازل العشرية يجب أن يكون بين صفر و4.";
+            return;
+        }
+        if (Input.PeriodMinutes is < 20 or > 120)
+        {
+            error = "مدة الحصة يجب أن تكون بين 20 و120 دقيقة.";
+            return;
+        }
+        if (Input.PeriodsPerDay is < 1 or > 12)
+        {
+            error = "عدد الحصص في اليوم يجب أن يكون بين 1 و12 حصة.";
+            return;
+        }
+        if (Input.WorkingDays.Count is < 1 or > 7)
+        {
+            error = "اختر يوم دوام واحدًا على الأقل.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(Input.Name))
+        {
+            error = "اكتب اسم المدرسة.";
+            return;
+        }
+        school.Name = Input.Name.Trim();
+        school.City = string.IsNullOrWhiteSpace(Input.City) ? null : Input.City.Trim();
+        school.Phone = string.IsNullOrWhiteSpace(Input.Phone) ? null : Input.Phone.Trim();
+        school.PaymentPolicy = Input.PaymentPolicy;
+        school.SeatReservationFee = Input.SeatReservationFee;
+        school.DashboardTheme = Input.DashboardTheme;
+        school.FinancialRemindersEnabled = Input.FinancialRemindersEnabled;
+        school.SiblingDiscountPercent = Input.SiblingDiscountPercent ?? 0;
+        school.CurrencySymbol = string.IsNullOrWhiteSpace(Input.CurrencySymbol) ? "₪" : Input.CurrencySymbol.Trim();
+        school.AmountDecimals = Input.AmountDecimals;
+        school.DayStartsAt = Input.DayStartsAt;
+        school.PeriodMinutes = Input.PeriodMinutes;
+        school.PeriodsPerDay = Input.PeriodsPerDay;
+        school.WorkingDays = Ui.SerializeWorkingDays(Input.WorkingDays);
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/settings", forceLoad: true);
+    }
+
+    private sealed class SettingsInput
+    {
+        public PaymentPolicy PaymentPolicy { get; set; }
+        public decimal? SeatReservationFee { get; set; }
+        public DashboardTheme DashboardTheme { get; set; }
+        public string? Name { get; set; }
+        public string? City { get; set; }
+        public string? Phone { get; set; }
+        public bool FinancialRemindersEnabled { get; set; } = true;
+        public decimal? SiblingDiscountPercent { get; set; }
+        public string? CurrencySymbol { get; set; }
+        public int AmountDecimals { get; set; } = 2;
+        public TimeOnly DayStartsAt { get; set; } = new(8, 0);
+        public int PeriodMinutes { get; set; } = 45;
+        public int PeriodsPerDay { get; set; } = 5;
+        public List<int> WorkingDays { get; set; } = [0, 1, 2, 3, 4];
+    }
+}

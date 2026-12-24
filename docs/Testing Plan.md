@@ -1,4 +1,4 @@
-# Ghiras Testing Plan
+# مدرستي Testing Plan
 
 Status: current coverage and next-step plan
 Version: 0.1

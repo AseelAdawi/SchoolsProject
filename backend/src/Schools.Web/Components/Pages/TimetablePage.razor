@@ -8,7 +8,10 @@
     <h1>جدول الحصص</h1>
     @if (links.Count > 0)
     {
-        <button type="button" class="primary" onclick="openForm('slot', null)">إضافة حصة</button>
+        <div class="buttons">
+            <button type="button" class="secondary" onclick="openForm('auto-schedule', null)">إنشاء تلقائي</button>
+            <button type="button" class="primary" onclick="openForm('slot', null)">إضافة حصة</button>
+        </div>
     }
 </header>
 
@@ -30,7 +33,7 @@ else
         <button type="submit" class="primary">عرض</button>
     </form>
 
-    @if (error is not null && !open)
+    @if (error is not null && !open && !autoOpen)
     {
         <p class="error" role="alert">@error</p>
     }
@@ -112,7 +115,7 @@ else
             <div class="grid two">
                 <label>اليوم
                     <select name="Slot.Day" required>
-                        @foreach (var day in Ui.SchoolDays)
+                @foreach (var day in schoolDays)
                         {
                             <option value="@((int)day)" selected="@((int)day == Slot.Day)">@day.Name()</option>
                         }
@@ -120,7 +123,7 @@ else
                 </label>
                 <label>الحصة
                     <select name="Slot.Period" required>
-                        @for (var p = 1; p <= MaxPeriods; p++)
+                        @for (var p = 1; p <= periodsPerDay; p++)
                         {
                             <option value="@p" selected="@(p == Slot.Period)">الحصة @p</option>
                         }
@@ -134,43 +137,214 @@ else
             </div>
         </form>
     </dialog>
+
+    <dialog id="auto-schedule" class="modal wide" open="@autoOpen">
+        <form class="form" method="post" @formname="auto-schedule" @onsubmit="GenerateAsync">
+            <AntiforgeryToken />
+            <h2>إنشاء جدول تلقائي</h2>
+            @if (error is not null && autoOpen)
+            {
+                <p class="error" role="alert">@error</p>
+            }
+            <p class="muted">سيُنشأ الجدول لكل شعب <strong>@gradeName</strong> في السنة الحالية، بعدد @periodsPerDay حصص يوميًا، ويمكن تعديل الحصص بعد ذلك يدويًا.</p>
+            <div class="auto-schedule-subjects">
+                @foreach (var item in autoSubjects.Select((subject, index) => (subject, index)))
+                {
+                    <label class="auto-schedule-subject">
+                        <span>@item.subject.Name</span>
+                        <input type="hidden" name="@AutoSubjectField(item.index, "SubjectId")" value="@item.subject.Id" />
+                        <input type="number" name="@AutoSubjectField(item.index, "Lessons")" value="@AutoLessonCount(item.subject.Id)" min="0" max="@autoDays.Length" inputmode="numeric" />
+                        <small>حصة أسبوعيًا</small>
+                    </label>
+                }
+            </div>
+            <label class="check">
+                <input type="checkbox" name="Auto.ReplaceExisting" value="true" checked="@(Auto.ReplaceExisting ? "checked" : null)" />
+                <span>إعادة بناء الجداول الموجودة لهذا الصف</span>
+            </label>
+            <div class="buttons">
+                <button type="submit" class="primary">إنشاء الجدول</button>
+                <a class="cancel" href="@Here.TrimStart('/')" onclick="return closeModal(this)">إلغاء</a>
+            </div>
+        </form>
+    </dialog>
 }
 
 @code {
-    private const int MaxPeriods = 12;
+    private const int AbsoluteMaxPeriods = 12;
 
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
     [SupplyParameterFromQuery(Name = "class")] private Guid? ClassId { get; set; }
     [SupplyParameterFromForm(Name = "Slot", FormName = "save-slot")] private SlotForm? PostedSlot { get; set; }
     private SlotForm Slot => PostedSlot ??= new();
     [SupplyParameterFromForm(Name = "Move", FormName = "move")] private Drop? PostedMove { get; set; }
     private Drop Move => PostedMove ??= new();
+    [SupplyParameterFromForm(Name = "Auto", FormName = "auto-schedule")] private AutoScheduleForm? PostedAuto { get; set; }
+    private AutoScheduleForm Auto => PostedAuto ??= new();
 
     private List<Option> rooms = [];
     private Guid roomId;
+    private int periodsPerDay = 5;
+    private List<DayOfWeek> schoolDays = [];
+    private DayOfWeek[] autoDays = [];
+    private Guid gradeId;
+    private string gradeName = "";
+    private List<Guid> gradeRoomIds = [];
+    private List<AutoSubject> autoSubjects = [];
     private List<LinkOption> links = [];
     private List<Cell> slots = [];
     private List<DayOfWeek> days = [];
     private int periods;
     private string? error;
     private bool open;
+    private bool autoOpen;
 
     private string Here => "/timetable?class=" + roomId;
 
     protected override async Task OnInitializedAsync()
     {
+        var schoolId = Guid.Parse((await Auth).User.FindFirstValue(AppClaims.School)!);
+        var schoolSettings = await Db.Schools.Where(s => s.Id == schoolId)
+            .Select(s => new { s.PeriodsPerDay, s.WorkingDays }).SingleAsync();
+        periodsPerDay = schoolSettings.PeriodsPerDay;
+        if (periodsPerDay is < 1 or > AbsoluteMaxPeriods) periodsPerDay = 5;
+        schoolDays = Ui.WorkingDays(schoolSettings.WorkingDays).ToList();
+        autoDays = schoolDays.ToArray();
         rooms = await Db.CurrentClassesAsync();
         if (rooms.Count == 0) return;
         roomId = rooms.Any(r => r.Id == ClassId) ? ClassId!.Value : rooms[0].Id;
+        var roomInfo = await Db.ClassRooms.Where(c => c.Id == roomId)
+            .Select(c => new { c.GradeLevelId, GradeName = c.GradeLevel!.Name, c.AcademicYearId })
+            .SingleAsync();
+        gradeId = roomInfo.GradeLevelId;
+        gradeName = roomInfo.GradeName;
+        gradeRoomIds = await Db.ClassRooms
+            .Where(c => c.AcademicYearId == roomInfo.AcademicYearId && c.GradeLevelId == gradeId)
+            .Select(c => c.Id)
+            .ToListAsync();
+        autoSubjects = (await Db.ClassSubjects.Where(l => gradeRoomIds.Contains(l.ClassRoomId))
+                .Select(l => new AutoSubject(l.SubjectId, l.Subject!.Name)).ToListAsync())
+            .GroupBy(s => s.Id).Select(g => g.First()).OrderBy(s => s.Name).ToList();
         links = await Db.ClassSubjects.Where(l => l.ClassRoomId == roomId).OrderBy(l => l.Subject!.Name)
             .Select(l => new LinkOption(l.Id, l.Subject!.Name + (l.Teacher == null ? "" : " - " + l.Teacher.FullName), l.TeacherId, l.Teacher!.FullName))
             .ToListAsync();
         slots = await Db.TimetableSlots.Where(s => s.ClassRoomId == roomId)
             .Select(s => new Cell(s.Id, s.Day, s.Period, s.ClassSubjectId, s.ClassSubject!.Subject!.Name, s.ClassSubject.Teacher!.FullName, s.ClassSubject.SubjectId, s.ClassSubject.Subject.ColorIndex))
             .ToListAsync();
-        // Sunday to Thursday always; Saturday only for a school that teaches on it.
-        days = Ui.SchoolDays.Where(d => d != DayOfWeek.Saturday || slots.Any(s => s.Day == d)).ToList();
+        days = schoolDays.ToList();
         // One empty row under the last lesson, to drop into or add in.
-        periods = Math.Min(MaxPeriods, Math.Max(7, slots.Count == 0 ? 0 : slots.Max(s => s.Period) + 1));
+        periods = periodsPerDay;
+    }
+
+    private string AutoSubjectField(int index, string field) => $"Auto.Subjects[{index}].{field}";
+
+    private int AutoLessonCount(Guid subjectId) =>
+        Auto.Subjects.FirstOrDefault(s => s.SubjectId == subjectId)?.Lessons ?? 0;
+
+    private async Task GenerateAsync()
+    {
+        autoOpen = true;
+        var requested = Auto.Subjects
+            .Where(s => s.Lessons > 0)
+            .GroupBy(s => s.SubjectId)
+            .ToDictionary(g => g.Key, g => g.Last().Lessons);
+
+        if (requested.Count == 0)
+        {
+            error = "أدخل حصة واحدة على الأقل لمادة.";
+            return;
+        }
+        if (requested.Values.Any(count => count > autoDays.Length))
+        {
+            error = $"لا يمكن تكرار المادة في اليوم نفسه؛ الحد الأقصى للمادة هو {autoDays.Length} حصص أسبوعيًا.";
+            return;
+        }
+
+        var totalPerClass = requested.Values.Sum();
+        var availablePositions = autoDays.Length * periodsPerDay;
+        if (totalPerClass > availablePositions)
+        {
+            error = $"مجموع الحصص أكبر من السعة الأسبوعية ({availablePositions} حصة).";
+            return;
+        }
+
+        var classSubjects = await Db.ClassSubjects
+            .Where(l => gradeRoomIds.Contains(l.ClassRoomId))
+            .ToListAsync();
+        var missing = requested.Keys
+            .Where(subjectId => gradeRoomIds.Any(room => classSubjects.All(l => l.ClassRoomId != room || l.SubjectId != subjectId)))
+            .ToList();
+        if (missing.Count > 0)
+        {
+            var names = await Db.Subjects.Where(s => missing.Contains(s.Id)).Select(s => s.Name).ToListAsync();
+            error = $"أضف المادة إلى جميع شعب الصف أولًا: {string.Join("، ", names)}.";
+            return;
+        }
+
+        var existing = await Db.TimetableSlots
+            .Where(s => gradeRoomIds.Contains(s.ClassRoomId))
+            .ToListAsync();
+        if (existing.Count > 0 && !Auto.ReplaceExisting)
+        {
+            error = "يوجد جدول سابق لهذا الصف. فعّل إعادة البناء إذا أردت استبداله.";
+            return;
+        }
+
+        var generated = new List<TimetableSlot>();
+        var teacherSlots = await Db.TimetableSlots
+            .Where(s => !gradeRoomIds.Contains(s.ClassRoomId) && s.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(s => new { s.Day, s.Period, TeacherId = s.ClassSubject!.TeacherId })
+            .Where(s => s.TeacherId != null)
+            .ToListAsync();
+        var teacherBusy = teacherSlots.Select(s => (s.TeacherId!.Value, s.Day, s.Period)).ToHashSet();
+
+        if (Auto.ReplaceExisting) Db.TimetableSlots.RemoveRange(existing);
+
+        foreach (var room in gradeRoomIds)
+        {
+            var roomLinks = classSubjects.Where(l => l.ClassRoomId == room).ToDictionary(l => l.SubjectId);
+            var positions = autoDays
+                .SelectMany(day => Enumerable.Range(1, periodsPerDay).Select(period => (day, period)))
+                .ToList();
+            var used = new HashSet<(DayOfWeek Day, int Period)>();
+            var lessonsPerDay = autoDays.ToDictionary(day => day, _ => 0);
+
+            foreach (var item in requested.OrderByDescending(item => item.Value))
+            {
+                var subjectId = item.Key;
+                var link = roomLinks[subjectId];
+                var subjectDays = new HashSet<DayOfWeek>();
+                for (var lesson = 0; lesson < item.Value; lesson++)
+                {
+                    var found = false;
+                    var position = default((DayOfWeek day, int period));
+                    // Prefer the least-used day so every subject is spread across the week.
+                    foreach (var candidate in positions.OrderBy(p => lessonsPerDay[p.day]).ThenBy(p => p.period))
+                    {
+                        if (subjectDays.Contains(candidate.day) || used.Contains(candidate)) continue;
+                        if (link.TeacherId is not null && teacherBusy.Contains((link.TeacherId.Value, candidate.day, candidate.period))) continue;
+                        position = candidate;
+                        found = true;
+                        break;
+                    }
+                    if (!found)
+                    {
+                        var subjectName = autoSubjects.FirstOrDefault(s => s.Id == subjectId)?.Name ?? "المادة";
+                        error = $"تعذر توزيع «{subjectName}» في الصف «{gradeName}» بسبب تعارض في أوقات المعلمين. غيّر معلم المادة أو عدّل جدول الصف المعارض ثم أعد المحاولة.";
+                        return;
+                    }
+                    used.Add(position);
+                    subjectDays.Add(position.day);
+                    lessonsPerDay[position.day]++;
+                    if (link.TeacherId is { } teacherId) teacherBusy.Add((teacherId, position.day, position.period));
+                    generated.Add(new TimetableSlot { ClassRoomId = room, ClassSubjectId = link.Id, Day = position.day, Period = position.period });
+                }
+            }
+        }
+
+        Db.TimetableSlots.AddRange(generated);
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo(Here);
     }
 
     /// <summary>The teacher of a subject is free at a day and period when they have no lesson
@@ -190,7 +364,7 @@ else
     /// if a lesson is there already, the two change places.</summary>
     private async Task<bool> PlaceAsync(Guid? slotId, DayOfWeek day, int period, Guid? classSubjectId)
     {
-        if (!Ui.SchoolDays.Contains(day) || period < 1 || period > MaxPeriods) { error = "اختر اليوم والحصة."; return false; }
+        if (!schoolDays.Contains(day) || period < 1 || period > periodsPerDay) { error = "اختر اليوم والحصة."; return false; }
         var all = await Db.TimetableSlots.Where(s => s.ClassRoomId == roomId).ToListAsync();
         var moving = slotId is null ? null : all.FirstOrDefault(s => s.Id == slotId);
         if (slotId is not null && moving is null) { error = "هذه الحصة غير موجودة."; return false; }
@@ -239,6 +413,7 @@ else
     }
 
     private sealed record LinkOption(Guid Id, string Label, Guid? TeacherId, string? Teacher);
+    private sealed record AutoSubject(Guid Id, string Name);
     private sealed record Cell(Guid Id, DayOfWeek Day, int Period, Guid ClassSubjectId, string Subject, string? Teacher, Guid SubjectId, int? ColorIndex);
 
     private sealed class SlotForm
@@ -256,5 +431,17 @@ else
         public Guid SlotId { get; set; }
         public int Day { get; set; }
         public int Period { get; set; }
+    }
+
+    private sealed class AutoScheduleForm
+    {
+        public List<AutoSubjectInput> Subjects { get; set; } = [];
+        public bool ReplaceExisting { get; set; }
+    }
+
+    private sealed class AutoSubjectInput
+    {
+        public Guid SubjectId { get; set; }
+        public int Lessons { get; set; }
     }
 }

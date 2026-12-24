@@ -62,7 +62,7 @@ class _LoginPageState extends State<LoginPage> {
                       children: [
                         ClipRRect(borderRadius: BorderRadius.circular(12), child: const Art('logo', height: 44)),
                         const SizedBox(width: 10),
-                        const Text('غِراس', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, color: brandDark)),
+                        const Text('مدرستي', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w700, color: brandDark)),
                       ],
                     ),
                     const SizedBox(height: 6),

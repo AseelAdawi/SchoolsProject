@@ -1,11 +1,11 @@
 {
-    "name": "ghiras",
-    "short_name": "ghiras",
+    "name": "مدرستي",
+    "short_name": "مدرستي",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "Ghiras: the school app for staff and parents",
+    "background_color": "#F5F8FF",
+    "theme_color": "#2464E8",
+    "description": "مدرستي: تطبيق المدرسة للمعلمين والأهل",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

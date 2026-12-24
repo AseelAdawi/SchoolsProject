@@ -329,8 +329,8 @@ void main() {
       expect(inGrid(day), findsOneWidget);
     }
     expect(tester.getCenter(inGrid('الأحد')).dy, tester.getCenter(inGrid('الخميس')).dy);
-    expect(tester.getCenter(inGrid('1')).dy, lessThan(tester.getCenter(inGrid('7')).dy));
-    expect(tester.getCenter(inGrid('1')).dx, tester.getCenter(inGrid('7')).dx);
+    expect(tester.getCenter(inGrid('1')).dy, lessThan(tester.getCenter(inGrid('4')).dy));
+    expect(tester.getCenter(inGrid('1')).dx, tester.getCenter(inGrid('4')).dx);
     expect(inGrid('الرياضيات'), findsNWidgets(3));
     // The lesson in period 4 sits in the row of period 4, under tomorrow's day.
     const names = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];

@@ -1,41 +1,305 @@
 @page "/"
 @attribute [Authorize]
 @inject SchoolsDbContext Db
+@inject NavigationManager Navigation
 
-<PageTitle>الرئيسية</PageTitle>
+<PageTitle>@(isPlatformOwner ? "المنصة" : "الرئيسية")</PageTitle>
 
-<h1>@title</h1>
-<div class="tiles">
-    @foreach (var (label, value) in tiles)
-    {
-        <div class="tile"><span>@label</span><strong>@value</strong></div>
-    }
-</div>
+@if (isPlatformOwner)
+{
+    <header class="dashboard-hero">
+        <div>
+            <span class="dashboard-eyebrow">نظرة عامة</span>
+            <h1>المنصة</h1>
+            <p class="muted">ملخص المدارس والبيانات المسجلة في المنصة.</p>
+        </div>
+    </header>
+    <section class="tiles dashboard-kpis">
+        <div class="tile"><span>المدارس</span><strong>@platformSchools</strong></div>
+        <div class="tile"><span>الطلاب في كل المدارس</span><strong>@platformStudents</strong></div>
+        <div class="tile"><span>المعلمون في كل المدارس</span><strong>@platformTeachers</strong></div>
+    </section>
+}
+else
+{
+    <div class="dashboard-topbar">
+        <div class="dashboard-profile">
+            <span class="dashboard-avatar">م</span>
+            <div><strong>@managerName</strong><small>مديرة المدرسة</small></div>
+        </div>
+        <form class="dashboard-search" action="students" method="get" role="search">
+            <input name="q" placeholder="ابحث في المدرسة (طالب، صف...)" autocomplete="off" />
+            <button type="submit" aria-label="بحث">⌕</button>
+        </form>
+        <div class="dashboard-topbar-actions">
+            <a href="announcements" title="الإعلانات" aria-label="الإعلانات">♧</a>
+            <a href="events" title="الأحداث" aria-label="الأحداث">◷</a>
+        </div>
+    </div>
+    <header class="dashboard-hero">
+        <div>
+            <span class="dashboard-eyebrow">لوحة المدرسة</span>
+            <h1>مرحبًا بك في @title</h1>
+            <p class="muted">ملخص دقيق لأهم أرقام المدرسة — @Ui.Today.Show()</p>
+        </div>
+        <a class="button-link compact" href="reports">عرض التقارير</a>
+    </header>
+
+    <section class="tiles dashboard-kpis" aria-label="مؤشرات المدرسة">
+        <div class="tile kpi-blue"><span>الطلاب النشطون</span><strong>@activeStudents</strong><small>في الصفوف الحالية</small></div>
+        <div class="tile kpi-green"><span>المعلمون النشطون</span><strong>@activeTeachers</strong><small>ضمن كادر المدرسة</small></div>
+        <div class="tile kpi-purple"><span>الشعب الحالية</span><strong>@currentClasses</strong><small>للعام الدراسي الحالي</small></div>
+        <div class="tile kpi-orange"><span>نسبة الحضور المسجلة</span><strong>@AttendancePercent%</strong><small>@attendanceTotal سجلًا خلال آخر 7 أيام</small></div>
+    </section>
+
+    <div class="dashboard-grid dashboard-main-grid">
+        <section class="card dashboard-panel">
+            <header class="dashboard-panel-header">
+                <div><h2>توزيع الطلاب حسب الصف</h2><p class="muted">الطلاب النشطون المسجلون في الشعب الحالية</p></div>
+                <span class="dashboard-total">@activeStudents طالبًا</span>
+            </header>
+            @if (gradeChart.Count == 0)
+            {
+                <p class="empty-chart">لا توجد بيانات طلاب للعرض.</p>
+            }
+            else
+            {
+                <div class="bar-chart" aria-label="توزيع الطلاب حسب الصف">
+                    @foreach (var row in gradeChart)
+                    {
+                        <div class="bar-row">
+                            <div class="bar-row-label"><span>@row.Name</span><strong>@row.Students</strong></div>
+                            <div class="bar-track"><span style="width:@BarWidth(row.Students, MaxGradeStudents)%"></span></div>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+
+        <section class="card dashboard-panel finance-dashboard-card">
+            <header class="dashboard-panel-header">
+                <div><h2>الملخص المالي</h2><p class="muted">حسب الدفعات المسجلة فعليًا</p></div>
+                <a href="finance">فتح المالية</a>
+            </header>
+            <div class="finance-summary-visual">
+                <div class="finance-ring" style="--paid:@PaidPercent%">
+                    <div><strong>@PaidPercent%</strong><span>محصل</span></div>
+                </div>
+                <div class="finance-numbers">
+                    <div><span>إجمالي المستحق</span><strong>@Money(totalDue)</strong></div>
+                    <div><span>المدفوع</span><strong class="positive">@Money(totalPaid)</strong></div>
+                    <div><span>المتبقي</span><strong class="negative">@Money(totalOutstanding)</strong></div>
+                </div>
+            </div>
+            <div class="mini-progress"><span style="width:@PaidPercent%"></span></div>
+        </section>
+
+        <section class="card dashboard-panel">
+            <header class="dashboard-panel-header">
+                <div><h2>الحضور خلال آخر 7 أيام</h2><p class="muted">من @attendanceFrom.Show() إلى @Ui.Today.Show()</p></div>
+                <div class="dashboard-panel-actions"><span class="dashboard-total">@attendanceTotal سجلًا</span><a href="attendance">تسجيل الحضور</a></div>
+            </header>
+            @if (attendanceTotal == 0)
+            {
+                <p class="empty-chart">لا توجد سجلات حضور لهذه الفترة.</p>
+            }
+            else
+            {
+                <div class="attendance-visual">
+                    <div class="attendance-strip">
+                        <span class="attendance-present" style="width:@AttendanceWidth(presentAttendance)%"></span>
+                        <span class="attendance-late" style="width:@AttendanceWidth(lateAttendance)%"></span>
+                        <span class="attendance-absent" style="width:@AttendanceWidth(absentAttendance)%"></span>
+                        <span class="attendance-excused" style="width:@AttendanceWidth(excusedAttendance)%"></span>
+                    </div>
+                    <div class="attendance-legend">
+                        <span><i class="dot present"></i>حاضر @presentAttendance</span>
+                        <span><i class="dot late"></i>متأخر @lateAttendance</span>
+                        <span><i class="dot absent"></i>غائب @absentAttendance</span>
+                        <span><i class="dot excused"></i>معذور @excusedAttendance</span>
+                    </div>
+                </div>
+            }
+        </section>
+
+        <section class="card dashboard-panel alerts-panel">
+            <header class="dashboard-panel-header"><div><h2>تنبيهات تحتاج متابعة</h2><p class="muted">أرقام مأخوذة من بيانات المدرسة الحالية</p></div></header>
+            <div class="alert-list">
+                <a class="alert-row @(openComplaints == 0 ? "is-clear" : "")" href="complaints">
+                    <span class="alert-icon">!</span><span>شكاوى مفتوحة</span><strong>@openComplaints</strong>
+                </a>
+                <a class="alert-row @(lowStockItems == 0 ? "is-clear" : "")" href="supplies">
+                    <span class="alert-icon">▣</span><span>أصناف تحت حد إعادة الطلب</span><strong>@lowStockItems</strong>
+                </a>
+                <a class="alert-row @(studentsWithBalance == 0 ? "is-clear" : "")" href="finance">
+                    <span class="alert-icon">₪</span><span>طلاب لديهم مبالغ متبقية</span><strong>@studentsWithBalance</strong>
+                </a>
+            </div>
+        </section>
+
+        <section class="card dashboard-panel upcoming-panel">
+            <header class="dashboard-panel-header">
+                <div><h2>القادم في المدرسة</h2><p class="muted">أقرب المواعيد والواجبات والامتحانات</p></div>
+                <a href="events">كل الأحداث</a>
+            </header>
+            @if (upcoming.Count == 0)
+            {
+                <p class="empty-chart">لا توجد مواعيد قادمة مسجلة.</p>
+            }
+            else
+            {
+                <div class="upcoming-list">
+                    @foreach (var item in upcoming)
+                    {
+                        <div class="upcoming-row">
+                            <div class="upcoming-date"><strong>@item.Date.Day</strong><small>@MonthName(item.Date)</small></div>
+                            <div><strong>@item.Title</strong><span>@item.Kind · @item.Details</span></div>
+                        </div>
+                    }
+                </div>
+            }
+        </section>
+    </div>
+}
 
 @code {
     [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+
+    private bool isPlatformOwner;
     private string title = "";
-    private readonly List<(string Label, int Value)> tiles = [];
+    private string managerName = "";
+    private int platformSchools;
+    private int platformStudents;
+    private int platformTeachers;
+    private int activeStudents;
+    private int activeTeachers;
+    private int currentClasses;
+    private int openComplaints;
+    private int lowStockItems;
+    private int overdueInstallments;
+    private int studentsWithBalance;
+    private decimal overdueAmount;
+    private decimal totalDue;
+    private decimal totalPaid;
+    private decimal totalOutstanding;
+    private DateOnly attendanceFrom;
+    private int attendanceTotal;
+    private int presentAttendance;
+    private int absentAttendance;
+    private int lateAttendance;
+    private int excusedAttendance;
+    private List<GradeRow> gradeChart = [];
+    private List<UpcomingRow> upcoming = [];
+
+    private int MaxGradeStudents => gradeChart.Count == 0 ? 1 : gradeChart.Max(row => row.Students);
+    private int PaidPercent => totalDue <= 0 ? 0 : Math.Clamp((int)Math.Round(totalPaid / totalDue * 100), 0, 100);
+    private int AttendancePercent => attendanceTotal <= 0 ? 0 : Math.Clamp((int)Math.Round(presentAttendance * 100d / attendanceTotal), 0, 100);
 
     protected override async Task OnInitializedAsync()
     {
         var user = (await Auth).User;
-        if (user.IsInRole(Roles.PlatformOwner))
+        if (user.IsInRole(Roles.Teacher))
         {
-            title = "المنصة";
-            tiles.Add(("المدارس", await Db.Schools.CountAsync()));
-            tiles.Add(("الطلاب في كل المدارس", await Db.Students.CountAsync()));
-            tiles.Add(("المعلمون في كل المدارس", await Db.Teachers.CountAsync()));
+            Navigation.NavigateTo("/teacher");
             return;
         }
+
+        if (user.IsInRole(Roles.PlatformOwner))
+        {
+            isPlatformOwner = true;
+            platformSchools = await Db.Schools.CountAsync();
+            platformStudents = await Db.Students.CountAsync();
+            platformTeachers = await Db.Teachers.CountAsync();
+            return;
+        }
+
         var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+        managerName = user.FindFirstValue(AppClaims.FullName) ?? "مديرة المدرسة";
         title = await Db.Schools.Where(s => s.Id == schoolId).Select(s => s.Name).SingleAsync();
-        tiles.Add(("الطلاب", await Db.Students.CountAsync(s => s.IsActive)));
-        tiles.Add(("المعلمون", await Db.Teachers.CountAsync(t => t.IsActive)));
-        tiles.Add(("الصفوف", await Db.ClassRooms.CountAsync(c => c.AcademicYear!.IsCurrent)));
-        tiles.Add(("المواد", await Db.Subjects.CountAsync()));
-        tiles.Add(("شكاوى مفتوحة", await Db.StudentComplaints.CountAsync(c => c.ResolvedOn == null)));
-        tiles.Add(("أحداث قادمة", await Db.SchoolEvents.CountAsync(e => (e.EndsOn ?? e.StartsOn) >= Ui.Today)));
-        tiles.Add(("أصناف تحتاج شراء", await Db.SupplyItems.CountAsync(i => i.Quantity <= i.ReorderBelow)));
+        activeStudents = await Db.Students.CountAsync(s => s.IsActive);
+        activeTeachers = await Db.Teachers.CountAsync(t => t.IsActive);
+        currentClasses = await Db.ClassRooms.CountAsync(c => c.AcademicYear!.IsCurrent);
+        openComplaints = await Db.StudentComplaints.CountAsync(c => c.ResolvedOn == null);
+        lowStockItems = await Db.SupplyItems.CountAsync(i => i.Quantity <= i.ReorderBelow);
+
+        var enrolled = await Db.Enrollments
+            .Where(e => e.Student!.IsActive && e.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(e => new EnrolledStudent(e.StudentId, e.ClassRoom!.GradeLevel!.Name, e.ClassRoom.GradeLevel!.Order))
+            .ToListAsync();
+        gradeChart = enrolled
+            .GroupBy(e => new { e.Name, e.Order })
+            .OrderBy(g => g.Key.Order)
+            .ThenBy(g => g.Key.Name)
+            .Select(g => new GradeRow(g.Key.Name, g.Select(e => e.StudentId).Distinct().Count()))
+            .ToList();
+
+        var installments = await Db.StudentInstallments
+            .Include(i => i.Payments)
+            .Where(i => i.Student!.IsActive)
+            .ToListAsync();
+        var installmentBalances = installments.Select(i => new InstallmentBalance(
+            i.StudentId,
+            i.DueOn,
+            i.Amount,
+            i.Payments.Where(p => p.IsRecorded).Sum(p => p.Amount))).ToList();
+        totalDue = installmentBalances.Sum(i => i.Amount);
+        totalPaid = installmentBalances.Sum(i => i.Paid);
+        totalOutstanding = installmentBalances.Sum(Outstanding);
+        var overdue = installmentBalances.Where(i => i.DueOn < Ui.Today && Outstanding(i) > 0).ToList();
+        overdueInstallments = overdue.Count;
+        overdueAmount = overdue.Sum(Outstanding);
+        studentsWithBalance = installmentBalances.Where(i => Outstanding(i) > 0).Select(i => i.StudentId).Distinct().Count();
+
+        attendanceFrom = Ui.Today.AddDays(-6);
+        var attendance = await Db.Attendances
+            .Where(a => a.Day >= attendanceFrom && a.Day <= Ui.Today)
+            .Select(a => a.State)
+            .ToListAsync();
+        attendanceTotal = attendance.Count;
+        presentAttendance = attendance.Count(a => a == AttendanceState.Present);
+        absentAttendance = attendance.Count(a => a == AttendanceState.Absent);
+        lateAttendance = attendance.Count(a => a == AttendanceState.Late);
+        excusedAttendance = attendance.Count(a => a == AttendanceState.Excused);
+
+        var until = Ui.Today.AddDays(30);
+        var eventRows = await Db.SchoolEvents
+            .Where(e => e.StartsOn <= until && (e.EndsOn ?? e.StartsOn) >= Ui.Today)
+            .OrderBy(e => e.StartsOn)
+            .Take(8)
+            .Select(e => new UpcomingRow(e.Kind.Name(), e.Title, e.StartsOn, e.Location ?? "المدرسة"))
+            .ToListAsync();
+        var examRows = await Db.Exams
+            .Where(e => e.HeldOn >= Ui.Today && e.HeldOn <= until)
+            .OrderBy(e => e.HeldOn)
+            .Take(8)
+            .Select(e => new UpcomingRow("امتحان", e.Title, e.HeldOn,
+                e.ClassSubject!.Subject!.Name + " · " + e.ClassSubject.ClassRoom!.GradeLevel!.Name))
+            .ToListAsync();
+        var assignmentRows = await Db.Assignments
+            .Where(a => a.DueOn >= Ui.Today && a.DueOn <= until)
+            .OrderBy(a => a.DueOn)
+            .Take(8)
+            .Select(a => new UpcomingRow("واجب", a.Title, a.DueOn,
+                a.ClassSubject!.Subject!.Name + " · " + a.ClassSubject.ClassRoom!.GradeLevel!.Name))
+            .ToListAsync();
+        upcoming = eventRows.Concat(examRows).Concat(assignmentRows)
+            .OrderBy(item => item.Date)
+            .Take(6)
+            .ToList();
     }
+
+    private static decimal Outstanding(InstallmentBalance item) => Math.Max(0, item.Amount - item.Paid);
+    private static string Money(decimal value) => value.Money();
+    private static int BarWidth(int value, int max) => max <= 0 ? 0 : Math.Max(5, (int)Math.Round(value * 100d / max));
+    private int AttendanceWidth(int value) => attendanceTotal <= 0 ? 0 : Math.Max(1, (int)Math.Round(value * 100d / attendanceTotal));
+    private static string MonthName(DateOnly date) => date.Month switch
+    {
+        1 => "يناير", 2 => "فبراير", 3 => "مارس", 4 => "أبريل", 5 => "مايو", 6 => "يونيو",
+        7 => "يوليو", 8 => "أغسطس", 9 => "سبتمبر", 10 => "أكتوبر", 11 => "نوفمبر", _ => "ديسمبر",
+    };
+
+    private sealed record EnrolledStudent(Guid StudentId, string Name, int Order);
+    private sealed record GradeRow(string Name, int Students);
+    private sealed record InstallmentBalance(Guid StudentId, DateOnly DueOn, decimal Amount, decimal Paid);
+    private sealed record UpcomingRow(string Kind, string Title, DateOnly Date, string Details);
 }

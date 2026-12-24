@@ -1,0 +1,90 @@
+@page "/students/import"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+
+<PageTitle>استيراد الطلاب</PageTitle>
+
+<header class="titled">
+    <div>
+        <h1>استيراد الطلاب من Excel</h1>
+        <p class="muted">اختر نطاق الإدخال، ثم ارفع ملفًا يحتوي على بيانات الطلاب. عند اختيار الصف أو المدرسة يحدد النظام الشعبة من عمودي الصف والشعبة.</p>
+    </div>
+    <div class="page-actions">
+        <a class="button-link" href="students/export">تصدير Excel</a>
+        <a class="button-link" href="students">العودة إلى الطلاب</a>
+    </div>
+</header>
+
+@if (!string.IsNullOrWhiteSpace(Success)) { <p class="notice ok" role="status">@Success</p> }
+@if (!string.IsNullOrWhiteSpace(Error)) { <p class="error notice" role="alert">@Error</p> }
+
+<section class="card form">
+    <h2>رفع ملف الطلاب</h2>
+    <form method="post" action="/students/import-file" enctype="multipart/form-data">
+        <AntiforgeryToken />
+        <div class="grid two import-grid">
+            <label>نطاق الاستيراد
+                <select name="Scope" required>
+                    <option value="school">المدرسة كاملة</option>
+                    <option value="grade">صف كامل</option>
+                    <option value="class">صف وشعبة محددة</option>
+                </select>
+            </label>
+            <label>ملف Excel
+                <input name="File" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required />
+            </label>
+            <label>الصف (يُستخدم عند اختيار صف كامل)
+                <select name="GradeLevelId">
+                    <option value="">اختر الصف</option>
+                    @foreach (var grade in grades) { <option value="@grade.Id">@grade.Name</option> }
+                </select>
+            </label>
+            <label>الصف والشعبة (يُستخدمان عند اختيار شعبة محددة)
+                <select name="ClassRoomId">
+                    <option value="">اختر الصف والشعبة</option>
+                    @foreach (var room in rooms) { <option value="@room.Id">@room.Grade - @room.Name</option> }
+                </select>
+            </label>
+        </div>
+        <p class="muted">في نطاق المدرسة والصف: يجب وجود عمودي «الصف» و«الشعبة». في نطاق الشعبة المحددة، تُسجّل كل الصفوف في الشعبة المختارة ويمكن أن يكون العمودان موجودين أو غير موجودين.</p>
+        <button type="submit" class="primary">استيراد الطلاب</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>مطابقة أعمدة Excel مع حقول النظام</h2>
+    <div class="table-scroll">
+        <table class="list inner compact">
+            <thead><tr><th>عمود Excel</th><th>حقل النظام</th><th>الحالة</th></tr></thead>
+            <tbody>
+                <tr><td>اسم الطالب</td><td>الاسم الكامل</td><td>إلزامي</td></tr>
+                <tr><td>الرقم الوطني</td><td>NationalId</td><td>اختياري</td></tr>
+                <tr><td>رقم الطالب</td><td>StudentNumber</td><td>اختياري</td></tr>
+                <tr><td>الصف / الشعبة</td><td>ClassRoom و GradeLevel</td><td>إلزاميان عند المدرسة أو الصف</td></tr>
+                <tr><td>الجنس / تاريخ الميلاد</td><td>Gender / BornOn</td><td>اختياري</td></tr>
+                <tr><td>هاتف الطالب / العنوان</td><td>Phone / Address</td><td>اختياري</td></tr>
+                <tr><td>اسم ولي الأمر / هاتفه / صلة القرابة</td><td>Guardian و StudentGuardian</td><td>اختياري</td></tr>
+                <tr><td>مشترك بالباص / المنطقة / الأجرة</td><td>BusSubscribed / BusZone / BusFee</td><td>اختياري</td></tr>
+            </tbody>
+        </table>
+    </div>
+    <p class="muted">يمكن استخدام أسماء الأعمدة العربية أعلاه أو الأسماء الإنجليزية المقابلة مثل Name و NationalId و Grade و Section.</p>
+    <a class="button-link" href="/students/import-template.xlsx">تنزيل نموذج Excel</a>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "success")] private string? Success { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] private string? Error { get; set; }
+    private List<GradeOption> grades = [];
+    private List<Room> rooms = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name).Select(g => new GradeOption(g.Id, g.Name)).ToListAsync();
+        rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent).OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
+            .Select(c => new Room(c.Id, c.GradeLevel!.Name, c.Name)).ToListAsync();
+    }
+
+    private sealed record GradeOption(Guid Id, string Name);
+    private sealed record Room(Guid Id, string Grade, string Name);
+}

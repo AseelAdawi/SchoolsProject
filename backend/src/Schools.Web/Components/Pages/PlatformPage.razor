@@ -1,0 +1,187 @@
+@page "/platform"
+@attribute [Authorize(Roles = Roles.PlatformOwner)]
+@inject SchoolsDbContext Db
+@inject UserManager<AppUser> Users
+
+<PageTitle>لوحة مالك المنصة</PageTitle>
+
+<header class="dashboard-hero platform-hero">
+    <div>
+        <span class="dashboard-eyebrow">إدارة المنصة</span>
+        <h1>لوحة مالك المنصة</h1>
+        <p class="muted">متابعة المدارس والحسابات المرتبطة بها من مكان واحد.</p>
+    </div>
+    <form class="platform-search" method="get">
+        <input name="q" value="@Query" placeholder="ابحث باسم المدرسة أو البريد أو الحساب" />
+        <button class="primary" type="submit">بحث</button>
+    </form>
+</header>
+
+<section class="tiles dashboard-kpis platform-kpis" aria-label="إحصائيات المنصة">
+    <div class="tile kpi-blue"><span>المدارس</span><strong>@schools.Count</strong><small>المدارس المسجلة</small></div>
+    <div class="tile kpi-green"><span>حسابات المعلمين</span><strong>@TeacherAccounts</strong><small>حسابات مرتبطة بالمدارس</small></div>
+    <div class="tile kpi-purple"><span>حسابات الأهل</span><strong>@GuardianAccounts</strong><small>حسابات تطبيق الأهل</small></div>
+    <div class="tile kpi-orange"><span>الحسابات النشطة</span><strong>@ActiveAccounts</strong><small>من أصل @TotalAccounts حسابًا</small></div>
+</section>
+
+@if (!string.IsNullOrWhiteSpace(error))
+{
+    <p class="error" role="alert">@error</p>
+}
+
+<section class="platform-school-list">
+    @if (schools.Count == 0)
+    {
+        <div class="card empty-chart">لا توجد نتائج مطابقة.</div>
+    }
+    else
+    {
+        @foreach (var school in schools)
+        {
+            <article class="card platform-school-card">
+                <header class="platform-school-header">
+                    <div>
+                        <div class="platform-school-title">
+                            <h2>@school.Name</h2>
+                            <span class="platform-status @(school.IsActive ? "is-active" : "is-paused")">
+                                @(school.IsActive ? "نشطة" : "موقوفة")
+                            </span>
+                        </div>
+                        <p class="muted">@(string.IsNullOrWhiteSpace(school.City) ? "لم تُحدد المدينة" : school.City)</p>
+                    </div>
+                    <form method="post" @onsubmit="() => ToggleSchoolAsync(school.Id)">
+                        <AntiforgeryToken />
+                        <button type="submit" class="@(school.IsActive ? "secondary" : "primary")">
+                            @(school.IsActive ? "إيقاف المدرسة" : "تفعيل المدرسة")
+                        </button>
+                    </form>
+                </header>
+
+                <div class="platform-school-metrics">
+                    <span><strong>@school.Students</strong> طالبًا</span>
+                    <span><strong>@school.Teachers</strong> معلمًا</span>
+                    <span><strong>@school.Guardians</strong> ولي أمر</span>
+                    <span><strong>@school.Accounts.Count</strong> حسابًا</span>
+                </div>
+
+                <details class="platform-accounts">
+                    <summary>عرض حسابات المدرسة</summary>
+                    @if (school.Accounts.Count == 0)
+                    {
+                        <p class="muted">لا توجد حسابات مرتبطة بهذه المدرسة.</p>
+                    }
+                    else
+                    {
+                        <div class="table-wrap">
+                            <table class="list">
+                                <thead>
+                                    <tr><th>الاسم</th><th>الدور</th><th>البريد الإلكتروني</th><th>الهاتف</th><th>الحالة</th><th>إجراء</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var account in school.Accounts)
+                                    {
+                                        <tr>
+                                            <td>@account.Name</td>
+                                            <td><span class="account-role">@account.Role</span></td>
+                                            <td dir="ltr">@account.Email</td>
+                                            <td dir="ltr">@(account.Phone ?? "—")</td>
+                                            <td><span class="platform-status @(account.IsActive ? "is-active" : "is-paused")">@(account.IsActive ? "نشط" : "موقوف")</span></td>
+                                            <td>
+                                                <form method="post" @onsubmit="() => ToggleUserAsync(account.Id)">
+                                                    <AntiforgeryToken />
+                                                    <button type="submit" class="button-link compact">@(account.IsActive ? "تعطيل" : "تفعيل")</button>
+                                                </form>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                </details>
+            </article>
+        }
+    }
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "q")] private string? Query { get; set; }
+    private List<SchoolView> schools = [];
+    private string? error;
+
+    private int TotalAccounts => schools.Sum(s => s.Accounts.Count);
+    private int ActiveAccounts => schools.Sum(s => s.Accounts.Count(a => a.IsActive));
+    private int TeacherAccounts => schools.Sum(s => s.Accounts.Count(a => a.Role == "معلم"));
+    private int GuardianAccounts => schools.Sum(s => s.Accounts.Count(a => a.Role == "ولي أمر"));
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        error = null;
+        var schoolRows = await Db.Schools.AsNoTracking().OrderBy(s => s.Name).ToListAsync();
+        var users = await Db.Users.AsNoTracking().Where(u => u.SchoolId != null).OrderBy(u => u.FullName).ToListAsync();
+        var roleRows = await (from link in Db.UserRoles
+                              join role in Db.Roles on link.RoleId equals role.Id
+                              select new { link.UserId, Role = role.Name }).ToListAsync();
+        var roles = roleRows.GroupBy(r => r.UserId).ToDictionary(g => g.Key, g => g.Select(r => r.Role ?? "").ToArray());
+        var teachers = await Db.Teachers.AsNoTracking().Where(t => t.UserId != null).Select(t => new { UserId = t.UserId!.Value, t.Phone }).ToDictionaryAsync(t => t.UserId, t => t.Phone);
+        var guardians = await Db.Guardians.AsNoTracking().Where(g => g.UserId != null).Select(g => new { UserId = g.UserId!.Value, g.Phone }).ToDictionaryAsync(g => g.UserId, g => g.Phone);
+        var students = await Db.Students.AsNoTracking().GroupBy(s => s.SchoolId).Select(g => new { SchoolId = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.SchoolId, x => x.Count);
+        var teacherCounts = await Db.Teachers.AsNoTracking().GroupBy(t => t.SchoolId).Select(g => new { SchoolId = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.SchoolId, x => x.Count);
+        var guardianCounts = await Db.Guardians.AsNoTracking().GroupBy(g => g.SchoolId).Select(g => new { SchoolId = g.Key, Count = g.Count() }).ToDictionaryAsync(x => x.SchoolId, x => x.Count);
+
+        var result = schoolRows.Select(school =>
+        {
+            var accountRows = users.Where(u => u.SchoolId == school.Id).Select(user =>
+            {
+                var userRoles = roles.GetValueOrDefault(user.Id, []);
+                var role = userRoles.Contains(Roles.SchoolAdmin) ? "مدير مدرسة" :
+                    userRoles.Contains(Roles.Teacher) ? "معلم" :
+                    userRoles.Contains(Roles.Guardian) ? "ولي أمر" : string.Join("، ", userRoles);
+                var phone = teachers.GetValueOrDefault(user.Id) ?? guardians.GetValueOrDefault(user.Id) ?? user.PhoneNumber;
+                return new AccountView(user.Id, user.FullName, role, user.Email ?? "—", phone, user.IsActive);
+            }).ToList();
+            return new SchoolView(school.Id, school.Name, school.City, school.IsActive,
+                students.GetValueOrDefault(school.Id), teacherCounts.GetValueOrDefault(school.Id), guardianCounts.GetValueOrDefault(school.Id), accountRows);
+        }).ToList();
+
+        if (!string.IsNullOrWhiteSpace(Query))
+        {
+            var query = Query.Trim();
+            result = result.Where(s => s.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || s.Accounts.Any(a => a.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || a.Email.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+        }
+        schools = result;
+    }
+
+    private async Task ToggleSchoolAsync(Guid id)
+    {
+        var school = await Db.Schools.SingleOrDefaultAsync(s => s.Id == id);
+        if (school is null) return;
+        school.IsActive = !school.IsActive;
+        await Db.SaveChangesAsync();
+        await LoadAsync();
+    }
+
+    private async Task ToggleUserAsync(Guid id)
+    {
+        var user = await Users.FindByIdAsync(id.ToString());
+        if (user is null || user.SchoolId is null)
+        {
+            error = "لا يمكن تعديل هذا الحساب.";
+            return;
+        }
+        user.IsActive = !user.IsActive;
+        var result = await Users.UpdateAsync(user);
+        if (!result.Succeeded)
+        {
+            error = "تعذر تحديث حالة الحساب.";
+            return;
+        }
+        await LoadAsync();
+    }
+
+    private sealed record SchoolView(Guid Id, string Name, string? City, bool IsActive, int Students, int Teachers, int Guardians, List<AccountView> Accounts);
+    private sealed record AccountView(Guid Id, string Name, string Role, string Email, string? Phone, bool IsActive);
+}

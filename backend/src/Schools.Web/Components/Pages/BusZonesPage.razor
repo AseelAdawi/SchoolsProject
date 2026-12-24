@@ -1,0 +1,115 @@
+@page "/bus-zones"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>مناطق الباص</PageTitle>
+
+<header class="titled">
+    <div>
+        <h1>مناطق الباص</h1>
+        <p class="muted">حدّد أجرة كل منطقة مرة واحدة، ثم اختر المنطقة عند تسجيل الطالب لتعبئة الأجرة تلقائيًا.</p>
+    </div>
+    <button type="button" class="primary" onclick="openForm('bus-zone', null)">إضافة منطقة</button>
+</header>
+
+@if (error is not null && open is null)
+{
+    <p class="error" role="alert">@error</p>
+}
+
+<section class="card">
+    @if (busZones.Count == 0)
+    {
+        <p class="muted">لا توجد مناطق باص بعد. أضف أول منطقة من الزر أعلاه.</p>
+    }
+    else
+    {
+        <table class="list">
+            <thead><tr><th>المنطقة</th><th>الأجرة</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var zone in busZones)
+                {
+                    <tr>
+                        <td>@zone.Name</td>
+                        <td>@zone.Fare.Money()</td>
+                        <td class="actions">
+                            <button type="button" class="small" onclick="openForm('bus-zone', this)" data-edit="@(Ui.Edit(("Zone.Id", zone.Id), ("Zone.Name", zone.Name), ("Zone.Fare", zone.Fare)))">تعديل</button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+<dialog id="bus-zone" class="modal wide" open="@(open == "zone")">
+    <form class="form" method="post" @formname="save-bus-zone" @onsubmit="SaveAsync">
+        <AntiforgeryToken />
+        <h2 data-add="إضافة منطقة باص" data-edit="تعديل منطقة باص">@(Zone.Id is null ? "إضافة منطقة باص" : "تعديل منطقة باص")</h2>
+        @if (error is not null && open == "zone")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <input type="hidden" name="Zone.Id" value="@Zone.Id" />
+        <div class="grid two">
+            <label>اسم المنطقة <input name="Zone.Name" value="@Zone.Name" required maxlength="80" autofocus /></label>
+            <label>أجرة الباص <input name="Zone.Fare" value="@Zone.Fare.Field()" type="number" min="0" step="0.01" required dir="ltr" /></label>
+        </div>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ</button>
+            <a class="cancel" href="bus-zones" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+@code {
+    [SupplyParameterFromForm(Name = "Zone", FormName = "save-bus-zone")] private BusZoneInput? PostedZone { get; set; }
+    private BusZoneInput Zone => PostedZone ??= new();
+
+    private List<BusZone> busZones = [];
+    private string? error;
+    private string? open;
+
+    protected override async Task OnInitializedAsync()
+    {
+        busZones = await Db.BusZones.Where(z => z.IsActive).OrderBy(z => z.Name).ToListAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        open = "zone";
+        var name = Zone.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(name) || Zone.Fare is null or < 0)
+        {
+            error = "اكتب اسم المنطقة وأجرة صحيحة.";
+            return;
+        }
+
+        if (Zone.Id is { } id)
+        {
+            var existing = busZones.FirstOrDefault(z => z.Id == id);
+            if (existing is null)
+            {
+                error = "منطقة الباص غير موجودة.";
+                return;
+            }
+            existing.Name = name;
+            existing.Fare = Zone.Fare.Value;
+        }
+        else
+        {
+            Db.BusZones.Add(new BusZone { Name = name, Fare = Zone.Fare.Value });
+        }
+
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/bus-zones");
+    }
+
+    private sealed class BusZoneInput
+    {
+        public Guid? Id { get; set; }
+        public string? Name { get; set; }
+        public decimal? Fare { get; set; }
+    }
+}

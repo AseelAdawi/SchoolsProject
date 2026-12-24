@@ -15,3 +15,5 @@ build/
 .idea/
 *.log
 appsettings.Production.json
+.local-postgres/
+outputs/

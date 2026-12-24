@@ -7,7 +7,9 @@ import 'ui.dart';
 Color subjectColor(Json lesson) {
   final hex = lesson['color'];
   if (hex is! String || hex.length != 7) return brand;
-  return Color(0xFF000000 | (int.tryParse(hex.substring(1), radix: 16) ?? 0x1F6B4F));
+  return Color(
+    0xFF000000 | (int.tryParse(hex.substring(1), radix: 16) ?? 0x2F7FC1),
+  );
 }
 
 /// A week's lessons as a table: one column for each day, one row for each period.
@@ -23,14 +25,23 @@ class TimetableGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (lessons.isEmpty) return const EmptyView('لا حصص في الجدول بعد.', icon: Icons.calendar_month_rounded);
+    if (lessons.isEmpty)
+      return const EmptyView(
+        'لا حصص في الجدول بعد.',
+        icon: Icons.calendar_month_rounded,
+      );
     // Sunday to Thursday always; Saturday and Friday only when there is a lesson on them.
     final days = [
       for (final day in const [6, 0, 1, 2, 3, 4, 5])
         if ((day >= 0 && day <= 4) || lessons.any((l) => l['day'] == day)) day,
     ];
-    final last = lessons.map((l) => l['period'] as int).reduce((a, b) => a > b ? a : b);
-    final periods = last < 7 ? 7 : last;
+    final last = lessons
+        .map((l) => l['period'] as int)
+        .reduce((a, b) => a > b ? a : b);
+    // Do not add an artificial seventh row: the dashboard's school setting
+    // determines the number of periods, so the app should show only periods
+    // that actually exist in the returned timetable.
+    final periods = last;
     final todayIs = weekdayOf(today());
     final line = BorderSide(color: Colors.blueGrey.shade100);
 
@@ -43,7 +54,11 @@ class TimetableGrid extends StatelessWidget {
           scrollDirection: Axis.horizontal,
           child: Container(
             clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18), border: Border.fromBorderSide(line)),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.fromBorderSide(line),
+            ),
             child: Table(
               defaultColumnWidth: FixedColumnWidth(dayWidth),
               columnWidths: const {0: FixedColumnWidth(_periodWidth)},
@@ -56,7 +71,10 @@ class TimetableGrid extends StatelessWidget {
                     // The day names give the row its height; the corner fills it.
                     const _Head('الحصة', small: true),
                     for (final day in days)
-                      TableCell(verticalAlignment: TableCellVerticalAlignment.top, child: _Head(weekdayName(day), today: day == todayIs)),
+                      TableCell(
+                        verticalAlignment: TableCellVerticalAlignment.top,
+                        child: _Head(weekdayName(day), today: day == todayIs),
+                      ),
                   ],
                 ),
                 for (var period = 1; period <= periods; period++)
@@ -69,10 +87,18 @@ class TimetableGrid extends StatelessWidget {
                           height: _rowHeight,
                           color: const Color(0xFFEEF3F0),
                           alignment: Alignment.center,
-                          child: Text('$period', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: brandDark)),
+                          child: Text(
+                            '$period',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: brandDark,
+                            ),
+                          ),
                         ),
                       ),
-                      for (final day in days) _Cell(_at(day, period), today: day == todayIs),
+                      for (final day in days)
+                        _Cell(_at(day, period), today: day == todayIs),
                     ],
                   ),
               ],
@@ -99,16 +125,20 @@ class _Head extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        color: today ? brand : null,
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
-        alignment: Alignment.center,
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: small ? 11 : 13, fontWeight: FontWeight.w700, color: today ? Colors.white : brandDark),
-        ),
-      );
+    color: today ? brand : null,
+    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 2),
+    alignment: Alignment.center,
+    child: Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: small ? 11 : 13,
+        fontWeight: FontWeight.w700,
+        color: today ? Colors.white : brandDark,
+      ),
+    ),
+  );
 }
 
 class _Cell extends StatelessWidget {
@@ -118,7 +148,8 @@ class _Cell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (lesson == null) return Container(color: today ? brand.withValues(alpha: .05) : null);
+    if (lesson == null)
+      return Container(color: today ? brand.withValues(alpha: .05) : null);
     final color = subjectColor(lesson!);
     return Semantics(
       label: '${lesson!['subject']}، ${lesson!['class']}',
@@ -139,7 +170,12 @@ class _Cell extends StatelessWidget {
               maxLines: 2,
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: brandDark, height: 1.25),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: brandDark,
+                height: 1.25,
+              ),
             ),
             const SizedBox(height: 2),
             Text(
@@ -147,7 +183,11 @@ class _Cell extends StatelessWidget {
               maxLines: 2,
               textAlign: TextAlign.center,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 10.5, color: Colors.blueGrey.shade700, height: 1.2),
+              style: TextStyle(
+                fontSize: 10.5,
+                color: Colors.blueGrey.shade700,
+                height: 1.2,
+              ),
             ),
           ],
         ),

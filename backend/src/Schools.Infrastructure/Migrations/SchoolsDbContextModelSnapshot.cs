@@ -17,7 +17,7 @@ namespace Schools.Infrastructure.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -313,6 +313,12 @@ namespace Schools.Infrastructure.Migrations
                     b.Property<DateOnly>("Day")
                         .HasColumnType("date");
 
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Reason")
+                        .HasColumnType("integer");
+
                     b.Property<Guid>("SchoolId")
                         .HasColumnType("uuid");
 
@@ -330,6 +336,36 @@ namespace Schools.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("Attendances");
+                });
+
+            modelBuilder.Entity("Schools.Domain.BusZone", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Fare")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SchoolId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchoolId");
+
+                    b.ToTable("BusZones");
                 });
 
             modelBuilder.Entity("Schools.Domain.ClassRoom", b =>
@@ -529,6 +565,14 @@ namespace Schools.Infrastructure.Migrations
                     b.Property<Guid>("SchoolId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("SeatReservationFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal?>("TuitionFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
                     b.HasKey("Id");
 
                     b.HasIndex("SchoolId");
@@ -703,14 +747,27 @@ namespace Schools.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<int>("AmountDecimals")
+                        .HasColumnType("integer");
+
                     b.Property<string>("City")
                         .HasColumnType("text");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("CurrencySymbol")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("DashboardTheme")
+                        .HasColumnType("integer");
+
                     b.Property<TimeOnly>("DayStartsAt")
                         .HasColumnType("time without time zone");
+
+                    b.Property<bool>("FinancialRemindersEnabled")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
@@ -719,10 +776,28 @@ namespace Schools.Infrastructure.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("PaymentPolicy")
+                        .HasColumnType("integer");
+
                     b.Property<int>("PeriodMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<int>("PeriodsPerDay")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Phone")
+                        .HasColumnType("text");
+
+                    b.Property<decimal?>("SeatReservationFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<decimal>("SiblingDiscountPercent")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<string>("WorkingDays")
+                        .IsRequired()
                         .HasColumnType("text");
 
                     b.HasKey("Id");
@@ -831,8 +906,21 @@ namespace Schools.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Address")
+                        .HasColumnType("text");
+
                     b.Property<DateOnly?>("BornOn")
                         .HasColumnType("date");
+
+                    b.Property<decimal?>("BusFee")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<bool>("BusSubscribed")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("BusZoneId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -844,16 +932,35 @@ namespace Schools.Infrastructure.Migrations
                     b.Property<int?>("Gender")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("HasSibling")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("NationalId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Phone")
+                        .HasColumnType("text");
 
                     b.Property<Guid>("SchoolId")
                         .HasColumnType("uuid");
 
+                    b.Property<decimal?>("SeatReservationFeeOverride")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
                     b.Property<string>("StudentNumber")
                         .HasColumnType("text");
 
+                    b.Property<decimal?>("TuitionFeeOverride")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("BusZoneId");
 
                     b.HasIndex("SchoolId");
 
@@ -973,6 +1080,118 @@ namespace Schools.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("StudentGuardians");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentInstallment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateOnly>("DueOn")
+                        .HasColumnType("date");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SchoolId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchoolId");
+
+                    b.HasIndex("StudentId", "DueOn");
+
+                    b.ToTable("StudentInstallments");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("InstallmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsRecorded")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .HasColumnType("text");
+
+                    b.Property<DateOnly>("PaidOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("SchoolId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InstallmentId");
+
+                    b.HasIndex("SchoolId");
+
+                    b.HasIndex("StudentId", "PaidOn");
+
+                    b.ToTable("StudentPayments");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentSibling", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("SchoolId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SiblingId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SchoolId");
+
+                    b.HasIndex("SiblingId");
+
+                    b.HasIndex("StudentId", "SiblingId")
+                        .IsUnique();
+
+                    b.ToTable("StudentSiblings");
                 });
 
             modelBuilder.Entity("Schools.Domain.Subject", b =>
@@ -1363,6 +1582,15 @@ namespace Schools.Infrastructure.Migrations
                     b.Navigation("Student");
                 });
 
+            modelBuilder.Entity("Schools.Domain.BusZone", b =>
+                {
+                    b.HasOne("Schools.Domain.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Schools.Domain.ClassRoom", b =>
                 {
                     b.HasOne("Schools.Domain.AcademicYear", "AcademicYear")
@@ -1601,11 +1829,18 @@ namespace Schools.Infrastructure.Migrations
 
             modelBuilder.Entity("Schools.Domain.Student", b =>
                 {
+                    b.HasOne("Schools.Domain.BusZone", "BusZone")
+                        .WithMany()
+                        .HasForeignKey("BusZoneId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Schools.Domain.School", null)
                         .WithMany()
                         .HasForeignKey("SchoolId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("BusZone");
                 });
 
             modelBuilder.Entity("Schools.Domain.StudentComplaint", b =>
@@ -1670,6 +1905,72 @@ namespace Schools.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Guardian");
+
+                    b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentInstallment", b =>
+                {
+                    b.HasOne("Schools.Domain.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Schools.Domain.Student", "Student")
+                        .WithMany("Installments")
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentPayment", b =>
+                {
+                    b.HasOne("Schools.Domain.StudentInstallment", "Installment")
+                        .WithMany("Payments")
+                        .HasForeignKey("InstallmentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Schools.Domain.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Schools.Domain.Student", "Student")
+                        .WithMany("Payments")
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Installment");
+
+                    b.Navigation("Student");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentSibling", b =>
+                {
+                    b.HasOne("Schools.Domain.School", null)
+                        .WithMany()
+                        .HasForeignKey("SchoolId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Schools.Domain.Student", "Sibling")
+                        .WithMany()
+                        .HasForeignKey("SiblingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Schools.Domain.Student", "Student")
+                        .WithMany("Siblings")
+                        .HasForeignKey("StudentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Sibling");
 
                     b.Navigation("Student");
                 });
@@ -1775,6 +2076,17 @@ namespace Schools.Infrastructure.Migrations
                     b.Navigation("Enrollments");
 
                     b.Navigation("Guardians");
+
+                    b.Navigation("Installments");
+
+                    b.Navigation("Payments");
+
+                    b.Navigation("Siblings");
+                });
+
+            modelBuilder.Entity("Schools.Domain.StudentInstallment", b =>
+                {
+                    b.Navigation("Payments");
                 });
 #pragma warning restore 612, 618
         }

@@ -1,0 +1,828 @@
+@page "/teacher"
+@attribute [Authorize(Roles = Roles.Teacher)]
+@inject SchoolsDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>بوابة المعلم</PageTitle>
+<header class="titled teacher-portal-header">
+    <div>
+        <h1>بوابة المعلم</h1>
+        <p class="muted">@teacherName · @Ui.Today.Show()</p>
+    </div>
+    @if (CurrentSection == "academic")
+    {
+        <div class="buttons">
+            <button type="button" class="secondary" onclick="openForm('teacher-exam', null)">إضافة امتحان</button>
+            <button type="button" class="primary" onclick="openForm('teacher-task', null)">إضافة واجب</button>
+        </div>
+    }
+</header>
+
+@if (error is not null && !open && !examOpen)
+{
+    <p class="error" role="alert">@error</p>
+}
+@if (MarksSaved && CurrentSection == "academic")
+{
+    <p class="success" role="status">تم حفظ علامات الامتحان بنجاح، ويمكنك فتحه مرة أخرى للتعديل.</p>
+}
+
+<nav class="tabs teacher-portal-tabs" aria-label="أقسام بوابة المعلم">
+    <a class="@(CurrentSection == "home" ? "active" : null)" href="teacher" data-scroll-target="@@top">الرئيسية</a>
+    <a class="@(CurrentSection == "students" ? "active" : null)" href="teacher?section=students" data-scroll-target="@@top">الطلاب والتقييم</a>
+    <a class="@(CurrentSection == "academic" ? "active" : null)" href="teacher?section=academic" data-scroll-target="@@top">الواجبات والامتحانات</a>
+    <a class="@(CurrentSection == "attendance" ? "active" : null)" href="teacher?section=attendance" data-scroll-target="@@top">الحضور والغياب</a>
+</nav>
+
+@if (CurrentSection == "attendance")
+{
+<section class="card teacher-portal-section" id="teacher-attendance">
+    <header class="titled">
+        <div><h2>الحضور والغياب</h2><p class="muted">سجّل حضور طلاب شعبك بسرعة.</p></div>
+        <span class="badge">@teacherAttendanceRows.Count طالبًا</span>
+    </header>
+    <form method="get" class="pick teacher-attendance-filters">
+        <input type="hidden" name="section" value="attendance" />
+        <label>الشعبة
+            <select name="attendanceClass" onchange="this.form.submit()">
+                @foreach (var room in teacherAttendanceClasses)
+                {
+                    <option value="@room.Id" selected="@(room.Id == attendanceClassId)">@room.Label</option>
+                }
+            </select>
+        </label>
+        <label>التاريخ
+            <input name="attendanceDay" value="@Ui.Field((DateOnly?)AttendanceDay)" type="date" onchange="this.form.submit()" />
+        </label>
+        <label class="attendance-student-search">بحث باسم الطالب
+            <input name="attendanceStudent" value="@AttendanceSearch" placeholder="اكتب اسم الطالب" autocomplete="off" />
+        </label>
+        <button type="submit" class="small">بحث</button>
+    </form>
+    @if (teacherAttendanceRows.Count == 0)
+    {
+        <p class="muted">لا يوجد طلاب في الشعبة المحددة.</p>
+    }
+    else
+    {
+        <form method="post" @formname="teacher-attendance" @onsubmit="SaveTeacherAttendanceAsync">
+            <AntiforgeryToken />
+            <input type="hidden" name="TeacherAttendance.ClassRoomId" value="@attendanceClassId" />
+            <input type="hidden" name="TeacherAttendance.Day" value="@Ui.Field((DateOnly?)AttendanceDay)" />
+            <table class="list attendance-table">
+                <thead><tr><th>#</th><th>الطالب</th><th>الحالة</th><th>سبب الغياب وملاحظته</th></tr></thead>
+                <tbody>
+                @for (var index = 0; index < teacherAttendanceRows.Count; index++)
+                {
+                    var row = teacherAttendanceRows[index];
+                    <tr>
+                        <td class="muted">@(index + 1)</td>
+                        <td><strong>@row.Name</strong></td>
+                        <td>
+                            <div class="attendance-choice">
+                                <label><input type="radio" name="TeacherAttendance.Rows[@index].State" value="0" checked="@(row.State == AttendanceState.Present)" onchange="toggleAttendanceReason(this)" /> حاضر</label>
+                                <label><input type="radio" name="TeacherAttendance.Rows[@index].State" value="1" checked="@(row.State == AttendanceState.Absent)" onchange="toggleAttendanceReason(this)" /> غائب</label>
+                            </div>
+                            <input type="hidden" name="TeacherAttendance.Rows[@index].StudentId" value="@row.StudentId" />
+                        </td>
+                        <td>
+                            <div class="attendance-absence-details" hidden="@(row.State != AttendanceState.Absent)">
+                                <select name="TeacherAttendance.Rows[@index].Reason">
+                                    <option value="0" selected="@(row.Reason == AttendanceReason.None)">اختر السبب</option>
+                                    <option value="1" selected="@(row.Reason == AttendanceReason.Sick)">مريض</option>
+                                    <option value="2" selected="@(row.Reason == AttendanceReason.Weather)">الأحوال الجوية</option>
+                                    <option value="3" selected="@(row.Reason == AttendanceReason.Emergency)">ظرف طارئ</option>
+                                    <option value="4" selected="@(row.Reason == AttendanceReason.Other)">سبب آخر</option>
+                                </select>
+                                <input name="TeacherAttendance.Rows[@index].Note" value="@row.Note" maxlength="250" placeholder="ملاحظة اختيارية" />
+                            </div>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+            <div class="buttons attendance-actions"><button type="submit" class="primary">حفظ الحضور</button></div>
+        </form>
+    }
+</section>
+}
+
+@if (CurrentSection == "home")
+{
+<div id="teacher-home" class="tiles teacher-portal-tiles">
+    <div class="tile"><span>حصص اليوم</span><strong>@todayLessons.Count</strong></div>
+    <div class="tile"><span>المواد والشعب</span><strong>@links.Count</strong></div>
+    <div class="tile"><span>الواجبات القادمة</span><strong>@tasks.Count(t => t.DueOn >= Ui.Today)</strong></div>
+    <div class="tile"><span>الامتحانات</span><strong>@exams.Count</strong></div>
+</div>
+
+<section class="card teacher-portal-section">
+    <header class="titled"><h2>حصصي اليوم</h2><span class="muted">@Ui.Today.Show()</span></header>
+    @if (todayLessons.Count == 0)
+    {
+        <p class="muted">لا توجد حصص مسجلة لك اليوم.</p>
+    }
+    else
+    {
+        <div class="teacher-portal-lessons">
+            @foreach (var lesson in todayLessons)
+            {
+                <div class="teacher-portal-lesson">
+                    <strong>الحصة @lesson.Period</strong>
+                    <span>@lesson.Subject</span>
+                    <small>@lesson.Class</small>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+<section class="card teacher-portal-section">
+    <header class="titled"><h2>الجدول الأسبوعي</h2><span class="muted">جدولي الدراسي</span></header>
+    <div class="teacher-week-table-wrap">
+        <table class="list teacher-week-table">
+            <thead>
+                <tr><th>الحصة</th>@foreach (var day in schoolDays) { <th>@day.Name()</th> }</tr>
+            </thead>
+            <tbody>
+                @for (var period = 1; period <= periodsPerDay; period++)
+                {
+                    <tr>
+                        <th>@period</th>
+                        @foreach (var day in schoolDays)
+                        {
+                            var lesson = lessons.FirstOrDefault(l => l.Day == day && l.Period == period);
+                            <td>@if (lesson is not null) { <strong>@lesson.Subject</strong><small>@lesson.Class</small> }</td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+}
+
+<div class="columns teacher-portal-columns">
+    @if (CurrentSection == "students")
+    {
+    <section class="card teacher-portal-section">
+        <header class="titled"><h2>موادي وشُعبي</h2><span class="muted">@links.Count</span></header>
+        @if (links.Count == 0)
+        {
+            <p class="muted">لم تُسند إليك مواد أو شعب بعد.</p>
+        }
+        else
+        {
+            <div class="teacher-portal-list">
+                @foreach (var link in links)
+                {
+                    <div><strong>@link.Subject</strong><span>@link.Class</span></div>
+                }
+            </div>
+        }
+    </section>
+    }
+
+    @if (CurrentSection == "academic")
+    {
+    <section class="card teacher-portal-section">
+        <header class="titled"><h2>الواجبات القادمة</h2><span class="muted">@tasks.Count</span></header>
+        @if (tasks.Count == 0)
+        {
+            <p class="muted">لا توجد واجبات بعد.</p>
+        }
+        else
+        {
+            <div class="teacher-portal-list">
+                @foreach (var task in tasks.Take(8))
+                {
+                    <div><strong>@task.Title</strong><span>@task.Subject · التسليم @task.DueOn.Show()</span></div>
+                }
+            </div>
+        }
+    </section>
+    }
+</div>
+
+@if (CurrentSection == "academic")
+{
+<section class="card teacher-portal-section" id="teacher-exams">
+    <header class="titled"><h2>الامتحانات</h2><span class="muted">@exams.Count</span></header>
+    @if (exams.Count == 0)
+    {
+        <p class="muted">لا توجد امتحانات مسجلة لموادك.</p>
+    }
+    else
+    {
+        <table class="list">
+            <thead><tr><th>الامتحان</th><th>المادة</th><th>الشعبة</th><th>التاريخ</th><th>العلامة الكاملة</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var exam in exams)
+                {
+                    <tr>
+                        <td><strong>@exam.Title</strong></td>
+                        <td>@exam.Subject</td>
+                        <td>@exam.Class</td>
+                        <td>@exam.HeldOn.Show()</td>
+                        <td>@exam.MaxMark.Money()</td>
+                        <td><a class="button-link compact" href="teacher?section=academic&markExam=@exam.Id#teacher-mark-sheet-@exam.Id">إدخال العلامات</a></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>
+
+@if (markExam is not null)
+{
+<section class="card teacher-portal-section" id="teacher-mark-sheet-@markExam.Id">
+    <header class="titled">
+        <div>
+            <h2>إدخال العلامات: @markExam.Title</h2>
+            <p class="muted">@markExam.Subject · @markExam.Class · العلامة الكاملة @markExam.MaxMark.Money()</p>
+        </div>
+        <a class="button-link compact" href="teacher?section=academic#teacher-exams">رجوع للامتحانات</a>
+    </header>
+    @if (error is not null && !open && !examOpen)
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (markStudents.Count == 0)
+    {
+        <p class="muted">لا يوجد طلاب مسجلون في هذه الشعبة.</p>
+    }
+    else
+    {
+        <form class="form" method="post" @formname="teacher-marks" @onsubmit="SaveMarksAsync">
+            <AntiforgeryToken />
+            <input type="hidden" name="Marks.ExamId" value="@markExam.Id" />
+            <table class="list evaluation-table">
+                <thead><tr><th>الطالب</th><th>العلامة من @markExam.MaxMark.Money()</th><th>ملاحظة</th></tr></thead>
+                <tbody>
+                    @foreach (var item in markStudents.Select((student, index) => (student, index)))
+                    {
+                        <tr>
+                            <td>
+                                <strong>@item.student.Name</strong>
+                                <input type="hidden" name="@MarksField(item.index, "StudentId")" value="@item.student.StudentId" />
+                            </td>
+                            <td><input name="@MarksField(item.index, "Mark")" value="@item.student.Mark.Field()" type="number" min="0" max="@markExam.MaxMark" step="0.01" placeholder="لم تدخل بعد" dir="ltr" /></td>
+                            <td><input name="@MarksField(item.index, "Note")" value="@item.student.Note" maxlength="500" placeholder="ملاحظة اختيارية" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="buttons"><button type="submit" class="primary">حفظ العلامات</button></div>
+        </form>
+    }
+</section>
+}
+}
+
+@if (CurrentSection == "students")
+{
+<section class="card teacher-portal-section" id="teacher-evaluation">
+    <header class="titled">
+        <div><h2>تقييم الطلاب الأسبوعي</h2><p class="muted">تقييم مستقل عن علامة الامتحان، ويظهر لولي الأمر في تقرير الأسبوع.</p></div>
+        <form class="pick inline" method="get" data-scroll-target="#teacher-evaluation">
+            <input type="hidden" name="section" value="students" />
+            <label>المادة والشعبة
+                <select name="evaluate" onchange="this.form.submit()">
+                    @foreach (var link in links)
+                    {
+                        <option value="@link.Id" selected="@(link.Id == evaluationLinkId)">@link.Subject · @link.Class</option>
+                    }
+                </select>
+            </label>
+        </form>
+    </header>
+    @if (error is not null && error.StartsWith("تقييم"))
+    {
+        <p class="error" role="alert">@error</p>
+    }
+    @if (evaluationStudents.Count == 0)
+    {
+        <p class="muted">لا يوجد طلاب في هذه الشعبة.</p>
+    }
+    else
+    {
+        <form class="form" method="post" @formname="teacher-evaluations" @onsubmit="SaveEvaluationsAsync">
+            <AntiforgeryToken />
+            <input type="hidden" name="Evaluation.ClassSubjectId" value="@evaluationLinkId" />
+            <table class="list evaluation-table">
+                <thead><tr><th>الطالب</th><th>التقييم</th><th>ملاحظة المعلم</th></tr></thead>
+                <tbody>
+                    @foreach (var item in evaluationStudents.Select((student, index) => (student, index)))
+                    {
+                        <tr>
+                            <td>
+                                <strong>@item.student.Name</strong>
+                                <input type="hidden" name="@EvaluationField(item.index, "StudentId")" value="@item.student.StudentId" />
+                            </td>
+                            <td>
+                                <select name="@EvaluationField(item.index, "Rating")" required>
+                                    <option value="">اختر</option>
+                                    @for (var rating = 1; rating <= 5; rating++)
+                                    {
+                                        <option value="@rating" selected="@(item.student.Rating == rating)">@rating من 5 — @RatingName(rating)</option>
+                                    }
+                                </select>
+                            </td>
+                            <td><input name="@EvaluationField(item.index, "Comment")" value="@item.student.Comment" maxlength="500" placeholder="ملاحظة قصيرة عن الطالب" /></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+            <div class="buttons"><button type="submit" class="primary">حفظ تقييم الأسبوع</button></div>
+        </form>
+    }
+</section>
+}
+
+<dialog id="teacher-task" class="modal wide" open="@open">
+    <form class="form" method="post" @formname="teacher-task" @onsubmit="AddTaskAsync">
+        <AntiforgeryToken />
+        <h2>إضافة واجب</h2>
+        @if (error is not null && open)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>المادة والشعبة
+            <select name="Task.ClassSubjectId" required>
+                @foreach (var link in links)
+                {
+                    <option value="@link.Id" selected="@(link.Id == Task.ClassSubjectId)">@link.Subject · @link.Class</option>
+                }
+            </select>
+        </label>
+        <div class="grid two">
+            <label>نوع الواجب
+                <select name="Task.Kind">
+                    <option value="0" selected="@(Task.Kind == 0)">يومي</option>
+                    <option value="1" selected="@(Task.Kind == 1)">أسبوعي</option>
+                </select>
+            </label>
+            <label>موعد التسليم
+                <input name="Task.DueOn" value="@((DateOnly?)Task.DueOn).Field()" type="date" required />
+            </label>
+        </div>
+        <label>عنوان الواجب <input name="Task.Title" value="@Task.Title" required maxlength="200" /></label>
+        <label>التفاصيل (اختياري) <textarea name="Task.Details" rows="3" maxlength="2000">@Task.Details</textarea></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ الواجب</button>
+            <a class="cancel" href="teacher" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="teacher-exam" class="modal wide" open="@examOpen">
+    <form class="form" method="post" @formname="teacher-exam" @onsubmit="AddExamAsync">
+        <AntiforgeryToken />
+        <h2>إضافة امتحان</h2>
+        @if (error is not null && examOpen)
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>المادة والشعبة
+            <select name="Exam.ClassSubjectId" required>
+                @foreach (var link in links)
+                {
+                    <option value="@link.Id" selected="@(link.Id == Exam.ClassSubjectId)">@link.Subject · @link.Class</option>
+                }
+            </select>
+        </label>
+        <div class="grid two">
+            <label>اسم الامتحان
+                <input name="Exam.Title" value="@Exam.Title" required maxlength="200" placeholder="امتحان منتصف الفصل" />
+            </label>
+            <label>تاريخ الامتحان
+                <input name="Exam.HeldOn" value="@((DateOnly?)Exam.HeldOn).Field()" type="date" required />
+            </label>
+            <label>العلامة الكاملة
+                <input name="Exam.MaxMark" value="@Exam.MaxMark.Field()" type="number" min="1" max="1000" step="0.01" required dir="ltr" />
+            </label>
+        </div>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ الامتحان</button>
+            <a class="cancel" href="teacher?section=academic" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
+    [SupplyParameterFromForm(Name = "Task", FormName = "teacher-task")] private TaskInput? PostedTask { get; set; }
+    private TaskInput Task => PostedTask ??= new();
+    [SupplyParameterFromForm(Name = "Evaluation", FormName = "teacher-evaluations")] private EvaluationForm? PostedEvaluation { get; set; }
+    private EvaluationForm Evaluation => PostedEvaluation ??= new();
+    [SupplyParameterFromForm(Name = "Exam", FormName = "teacher-exam")] private ExamInput? PostedExam { get; set; }
+    private ExamInput Exam => PostedExam ??= new();
+    [SupplyParameterFromForm(Name = "Marks", FormName = "teacher-marks")] private MarksForm? PostedMarks { get; set; }
+    private MarksForm Marks => PostedMarks ??= new();
+    [SupplyParameterFromForm(Name = "TeacherAttendance", FormName = "teacher-attendance")] private TeacherAttendanceForm? PostedTeacherAttendance { get; set; }
+    [SupplyParameterFromQuery(Name = "evaluate")] private Guid? EvaluateId { get; set; }
+    [SupplyParameterFromQuery(Name = "markExam")] private Guid? MarkExamId { get; set; }
+    [SupplyParameterFromQuery(Name = "marksSaved")] private bool MarksSaved { get; set; }
+    [SupplyParameterFromQuery(Name = "attendanceClass")] private Guid? AttendanceClassQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "attendanceDay")] private DateOnly? AttendanceDayQuery { get; set; }
+    [SupplyParameterFromQuery(Name = "attendanceStudent")] private string? AttendanceSearch { get; set; }
+
+    private string teacherName = "المعلم";
+    [SupplyParameterFromQuery(Name = "section")] private string? Section { get; set; }
+    private string CurrentSection => Section is "students" or "academic" or "attendance" ? Section : "home";
+    private int periodsPerDay = 5;
+    private List<DayOfWeek> schoolDays = [];
+    private List<Lesson> lessons = [];
+    private List<Lesson> todayLessons = [];
+    private List<Link> links = [];
+    private List<TaskRow> tasks = [];
+    private List<ExamRow> exams = [];
+    private List<AttendanceClassChoice> teacherAttendanceClasses = [];
+    private Guid attendanceClassId;
+    private DateOnly AttendanceDay => AttendanceDayQuery ?? Ui.Today;
+    private List<TeacherAttendanceRow> teacherAttendanceRows = [];
+    private MarkExam? markExam;
+    private List<MarkStudent> markStudents = [];
+    private List<EvaluationStudent> evaluationStudents = [];
+    private Guid evaluationLinkId;
+    private string? error;
+    private bool open;
+    private bool examOpen;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await Auth).User;
+        var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var teacher = await Db.Teachers.SingleOrDefaultAsync(t => t.UserId == userId && t.IsActive);
+        if (teacher is null)
+        {
+            error = "لا يوجد ملف معلم نشط مرتبط بهذا الحساب.";
+            return;
+        }
+        teacherName = teacher.FullName;
+        var schoolSettings = await Db.Schools.Select(s => new { s.PeriodsPerDay, s.WorkingDays }).SingleAsync();
+        periodsPerDay = schoolSettings.PeriodsPerDay;
+        if (periodsPerDay is < 1 or > 12) periodsPerDay = 5;
+        schoolDays = Ui.WorkingDays(schoolSettings.WorkingDays).ToList();
+
+        links = await Db.ClassSubjects.Where(l => l.TeacherId == teacher.Id && l.ClassRoom!.AcademicYear!.IsCurrent)
+            .OrderBy(l => l.ClassRoom!.GradeLevel!.Order).ThenBy(l => l.ClassRoom!.Name).ThenBy(l => l.Subject!.Name)
+            .Select(l => new Link(l.Id, l.Subject!.Name, l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name))
+            .ToListAsync();
+        teacherAttendanceClasses = (await Db.ClassSubjects
+            .Where(l => l.TeacherId == teacher.Id && l.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(l => new { l.ClassRoomId, Label = l.ClassRoom!.GradeLevel!.Name + " - " + l.ClassRoom.Name, Order = l.ClassRoom.GradeLevel!.Order, Room = l.ClassRoom.Name })
+            .Distinct().OrderBy(x => x.Order).ThenBy(x => x.Room).ToListAsync())
+            .Select(x => new AttendanceClassChoice(x.ClassRoomId, x.Label)).ToList();
+        attendanceClassId = AttendanceClassQuery is { } requestedAttendance && teacherAttendanceClasses.Any(r => r.Id == requestedAttendance)
+            ? requestedAttendance : teacherAttendanceClasses.FirstOrDefault()?.Id ?? Guid.Empty;
+        if (CurrentSection == "attendance") await LoadTeacherAttendanceAsync(teacher.Id);
+        var linkIds = links.Select(l => l.Id).ToList();
+        lessons = await Db.TimetableSlots.Where(s => linkIds.Contains(s.ClassSubjectId)
+                && schoolDays.Contains(s.Day) && s.Period <= periodsPerDay)
+            .OrderBy(s => s.Day).ThenBy(s => s.Period)
+            .Select(s => new Lesson(s.Day, s.Period, s.ClassSubject!.Subject!.Name, s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name))
+            .ToListAsync();
+        todayLessons = lessons.Where(l => l.Day == Ui.Today.DayOfWeek).OrderBy(l => l.Period).ToList();
+        tasks = await Db.Assignments.Where(a => linkIds.Contains(a.ClassSubjectId))
+            .OrderBy(a => a.DueOn)
+            .Select(a => new TaskRow(a.Title, a.DueOn, a.ClassSubject!.Subject!.Name))
+            .ToListAsync();
+        exams = await Db.Exams.Where(e => linkIds.Contains(e.ClassSubjectId))
+            .OrderByDescending(e => e.HeldOn)
+            .Select(e => new ExamRow(e.Id, e.Title, e.HeldOn, e.MaxMark, e.ClassSubject!.Subject!.Name,
+                e.ClassSubject.ClassRoom!.GradeLevel!.Name + " - " + e.ClassSubject.ClassRoom.Name))
+            .ToListAsync();
+        evaluationLinkId = links.Any(l => l.Id == EvaluateId) ? EvaluateId!.Value : links.FirstOrDefault()?.Id ?? Guid.Empty;
+        await LoadEvaluationsAsync();
+        if (MarkExamId is { } examId)
+            await LoadMarkSheetAsync(examId, teacher.Id);
+    }
+
+    private string EvaluationField(int index, string field) => $"Evaluation.Students[{index}].{field}";
+    private string MarksField(int index, string field) => $"Marks.Students[{index}].{field}";
+
+    private async Task LoadTeacherAttendanceAsync(Guid teacherId)
+    {
+        if (attendanceClassId == Guid.Empty) return;
+        var canMark = await Db.ClassSubjects.AnyAsync(l => l.ClassRoomId == attendanceClassId
+            && l.TeacherId == teacherId && l.ClassRoom!.AcademicYear!.IsCurrent);
+        if (!canMark) return;
+
+        var saved = await Db.Attendances
+            .Where(a => a.ClassRoomId == attendanceClassId && a.Day == AttendanceDay)
+            .ToDictionaryAsync(a => a.StudentId);
+        var studentQuery = Db.Enrollments
+            .Where(e => e.ClassRoomId == attendanceClassId && e.Student!.IsActive);
+        if (!string.IsNullOrWhiteSpace(AttendanceSearch)) studentQuery = studentQuery.Where(e => e.Student!.FullName.Contains(AttendanceSearch.Trim()));
+        var students = await studentQuery
+            .OrderBy(e => e.Student!.FullName)
+            .Select(e => new { e.StudentId, e.Student!.FullName })
+            .ToListAsync();
+        teacherAttendanceRows = students.Select(s => saved.TryGetValue(s.StudentId, out var attendance)
+            ? new TeacherAttendanceRow(s.StudentId, s.FullName, attendance.State == AttendanceState.Present ? AttendanceState.Present : AttendanceState.Absent, attendance.Reason, attendance.Note)
+            : new TeacherAttendanceRow(s.StudentId, s.FullName, AttendanceState.Present, AttendanceReason.None, null))
+            .ToList();
+    }
+
+    private async Task SaveTeacherAttendanceAsync()
+    {
+        error = null;
+        if (PostedTeacherAttendance is null || PostedTeacherAttendance.ClassRoomId == Guid.Empty || PostedTeacherAttendance.Day == default)
+        {
+            error = "اختر الشعبة والتاريخ أولًا.";
+            return;
+        }
+        var user = (await Auth).User;
+        var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var teacherId = await Db.Teachers.Where(t => t.UserId == userId && t.IsActive).Select(t => (Guid?)t.Id).SingleOrDefaultAsync();
+        var canMark = teacherId is not null && await Db.ClassSubjects.AnyAsync(l => l.ClassRoomId == PostedTeacherAttendance.ClassRoomId
+            && l.TeacherId == teacherId.Value && l.ClassRoom!.AcademicYear!.IsCurrent);
+        if (!canMark)
+        {
+            error = "لا تملك صلاحية تسجيل حضور هذه الشعبة.";
+            return;
+        }
+
+        var studentIds = await Db.Enrollments
+            .Where(e => e.ClassRoomId == PostedTeacherAttendance.ClassRoomId && e.Student!.IsActive)
+            .Select(e => e.StudentId).ToListAsync();
+        var allowed = studentIds.ToHashSet();
+        var submitted = PostedTeacherAttendance.Rows.Where(r => allowed.Contains(r.StudentId)).ToList();
+        var saved = await Db.Attendances
+            .Where(a => a.ClassRoomId == PostedTeacherAttendance.ClassRoomId && a.Day == PostedTeacherAttendance.Day)
+            .ToDictionaryAsync(a => a.StudentId);
+        foreach (var studentId in studentIds)
+        {
+            var input = submitted.FirstOrDefault(r => r.StudentId == studentId);
+            if (input is null) continue;
+            if (!Enum.IsDefined(input.State)) input.State = AttendanceState.Present;
+            if (!saved.TryGetValue(studentId, out var attendance))
+                Db.Attendances.Add(attendance = new Attendance { StudentId = studentId, ClassRoomId = PostedTeacherAttendance.ClassRoomId, Day = PostedTeacherAttendance.Day });
+            attendance.State = input.State;
+            attendance.Reason = input.State == AttendanceState.Absent && Enum.IsDefined(input.Reason) ? input.Reason : AttendanceReason.None;
+            attendance.Note = input.State == AttendanceState.Absent && !string.IsNullOrWhiteSpace(input.Note) ? input.Note.Trim() : null;
+        }
+        await Db.SaveChangesAsync();
+        var search = string.IsNullOrWhiteSpace(AttendanceSearch) ? "" : $"&attendanceStudent={Uri.EscapeDataString(AttendanceSearch.Trim())}";
+        Navigation.NavigateTo($"/teacher?section=attendance&attendanceClass={PostedTeacherAttendance.ClassRoomId}&attendanceDay={PostedTeacherAttendance.Day:yyyy-MM-dd}{search}#teacher-attendance");
+    }
+
+    private static string RatingName(int rating) => rating switch
+    {
+        5 => "ممتاز", 4 => "متميز", 3 => "جيد", 2 => "يحتاج متابعة", _ => "يحتاج دعم",
+    };
+
+    private async Task LoadEvaluationsAsync()
+    {
+        if (evaluationLinkId == Guid.Empty) return;
+        var classId = await Db.ClassSubjects.Where(l => l.Id == evaluationLinkId)
+            .Select(l => (Guid?)l.ClassRoomId).SingleOrDefaultAsync();
+        if (classId is null) return;
+        var week = Api.WeekStart(Ui.Today);
+        var students = await Db.Enrollments.Where(e => e.ClassRoomId == classId)
+            .OrderBy(e => e.Student!.FullName)
+            .Select(e => new EvaluationStudent(e.StudentId, e.Student!.FullName, null, ""))
+            .ToListAsync();
+        var saved = await Db.StudentEvaluations
+            .Where(e => e.ClassSubjectId == evaluationLinkId && e.WrittenOn >= week)
+            .ToListAsync();
+        evaluationStudents = students.Select(student =>
+        {
+            var row = saved.FirstOrDefault(e => e.StudentId == student.StudentId);
+            return row is null ? student : new EvaluationStudent(student.StudentId, student.Name, row.Rating, row.Comment);
+        }).ToList();
+    }
+
+    private async Task SaveEvaluationsAsync()
+    {
+        error = null;
+        var link = links.FirstOrDefault(l => l.Id == Evaluation.ClassSubjectId);
+        if (link is null || Evaluation.Students.Count == 0)
+        {
+            error = "تقييم الطلاب: اختر المادة والشعبة أولًا.";
+            return;
+        }
+        if (Evaluation.Students.Any(s => s.Rating is < 1 or > 5))
+        {
+            error = "تقييم الطلاب: اختر تقييمًا من 1 إلى 5 لكل طالب.";
+            return;
+        }
+        var validIds = await Db.Enrollments.Where(e => e.ClassRoom!.Subjects.Any(s => s.Id == Evaluation.ClassSubjectId))
+            .Select(e => e.StudentId).ToListAsync();
+        if (Evaluation.Students.Any(s => !validIds.Contains(s.StudentId)))
+        {
+            error = "تقييم الطلاب: يوجد طالب غير تابع لهذه الشعبة.";
+            return;
+        }
+        var week = Api.WeekStart(Ui.Today);
+        var saved = await Db.StudentEvaluations
+            .Where(e => e.ClassSubjectId == Evaluation.ClassSubjectId && e.WrittenOn >= week)
+            .ToListAsync();
+        foreach (var input in Evaluation.Students)
+        {
+            var row = saved.FirstOrDefault(e => e.StudentId == input.StudentId);
+            if (row is null)
+                Db.StudentEvaluations.Add(row = new StudentEvaluation { StudentId = input.StudentId, ClassSubjectId = Evaluation.ClassSubjectId, Comment = "" });
+            row.WrittenOn = Ui.Today;
+            row.Rating = input.Rating;
+            row.Comment = input.Comment?.Trim() ?? "";
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo($"/teacher?section=students&evaluate={Evaluation.ClassSubjectId}#teacher-evaluation");
+    }
+
+    private async Task LoadMarkSheetAsync(Guid examId, Guid teacherId)
+    {
+        markExam = await Db.Exams
+            .Where(e => e.Id == examId && e.ClassSubject!.TeacherId == teacherId && e.ClassSubject.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(e => new MarkExam(e.Id, e.Title, e.MaxMark, e.ClassSubject!.Subject!.Name,
+                e.ClassSubject.ClassRoom!.GradeLevel!.Name + " - " + e.ClassSubject.ClassRoom.Name,
+                e.ClassSubject.ClassRoomId))
+            .SingleOrDefaultAsync();
+        if (markExam is null) return;
+
+        var students = await Db.Enrollments
+            .Where(e => e.ClassRoomId == markExam.ClassRoomId && e.Student!.IsActive)
+            .OrderBy(e => e.Student!.FullName)
+            .Select(e => new MarkStudent(e.StudentId, e.Student!.FullName, null, null))
+            .ToListAsync();
+        var saved = await Db.ExamMarks.Where(m => m.ExamId == examId).ToListAsync();
+        markStudents = students.Select(student =>
+        {
+            var row = saved.FirstOrDefault(m => m.StudentId == student.StudentId);
+            return row is null ? student : new MarkStudent(student.StudentId, student.Name, row.Mark, row.TeacherNote);
+        }).ToList();
+    }
+
+    private async Task SaveMarksAsync()
+    {
+        error = null;
+        var user = (await Auth).User;
+        var userId = Guid.Parse(user.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var teacherId = await Db.Teachers
+            .Where(t => t.UserId == userId && t.IsActive)
+            .Select(t => (Guid?)t.Id)
+            .SingleOrDefaultAsync();
+        if (teacherId is null)
+        {
+            error = "لا يوجد ملف معلم نشط مرتبط بهذا الحساب.";
+            return;
+        }
+
+        var exam = await Db.Exams
+            .Where(e => e.Id == Marks.ExamId && e.ClassSubject!.TeacherId == teacherId.Value && e.ClassSubject.ClassRoom!.AcademicYear!.IsCurrent)
+            .Select(e => new MarkExam(e.Id, e.Title, e.MaxMark, e.ClassSubject!.Subject!.Name,
+                e.ClassSubject.ClassRoom!.GradeLevel!.Name + " - " + e.ClassSubject.ClassRoom.Name,
+                e.ClassSubject.ClassRoomId))
+            .SingleOrDefaultAsync();
+        if (exam is null)
+        {
+            error = "الامتحان غير موجود أو لا تملك صلاحية إدخال علاماته.";
+            return;
+        }
+
+        if (Marks.Students.Count == 0 || Marks.Students.Any(s => s.Mark is < 0 || s.Mark > exam.MaxMark))
+        {
+            error = $"يجب أن تكون كل علامة بين 0 و {exam.MaxMark}.";
+            markExam = exam;
+            await LoadMarkSheetAsync(exam.Id, teacherId.Value);
+            return;
+        }
+
+        var validIds = await Db.Enrollments
+            .Where(e => e.ClassRoomId == exam.ClassRoomId && e.Student!.IsActive)
+            .Select(e => e.StudentId)
+            .ToListAsync();
+        if (Marks.Students.Any(s => !validIds.Contains(s.StudentId)))
+        {
+            error = "يوجد طالب غير تابع لهذه الشعبة.";
+            markExam = exam;
+            await LoadMarkSheetAsync(exam.Id, teacherId.Value);
+            return;
+        }
+
+        var saved = await Db.ExamMarks.Where(m => m.ExamId == exam.Id).ToListAsync();
+        foreach (var input in Marks.Students)
+        {
+            var row = saved.FirstOrDefault(m => m.StudentId == input.StudentId);
+            if (row is null)
+                Db.ExamMarks.Add(row = new ExamMark { ExamId = exam.Id, StudentId = input.StudentId });
+            row.Mark = input.Mark;
+            row.TeacherNote = string.IsNullOrWhiteSpace(input.Note) ? null : input.Note.Trim();
+        }
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/teacher?section=academic&marksSaved=true#teacher-exams");
+    }
+
+    private async Task AddTaskAsync()
+    {
+        open = true;
+        if (Task.ClassSubjectId == Guid.Empty || links.All(l => l.Id != Task.ClassSubjectId)
+            || string.IsNullOrWhiteSpace(Task.Title) || Task.DueOn < Ui.Today)
+        {
+            error = "اختر المادة واكتب عنوان الواجب وموعد تسليم صحيح.";
+            return;
+        }
+        Db.Assignments.Add(new Assignment
+        {
+            ClassSubjectId = Task.ClassSubjectId,
+            Kind = (AssignmentKind)Task.Kind,
+            Title = Task.Title.Trim(),
+            Details = string.IsNullOrWhiteSpace(Task.Details) ? null : Task.Details.Trim(),
+            AssignedOn = Ui.Today,
+            DueOn = Task.DueOn,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/teacher?section=academic#teacher-exams");
+    }
+
+    private async Task AddExamAsync()
+    {
+        examOpen = true;
+        if (Exam.ClassSubjectId == Guid.Empty || links.All(l => l.Id != Exam.ClassSubjectId)
+            || string.IsNullOrWhiteSpace(Exam.Title) || Exam.HeldOn == default || Exam.MaxMark is not (> 0 and <= 1000))
+        {
+            error = "اكتب اسم الامتحان وتاريخه والعلامة الكاملة واختر المادة والشعبة.";
+            return;
+        }
+        Db.Exams.Add(new Exam
+        {
+            ClassSubjectId = Exam.ClassSubjectId,
+            Title = Exam.Title.Trim(),
+            HeldOn = Exam.HeldOn,
+            MaxMark = Exam.MaxMark.Value,
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/teacher?section=academic#teacher-exams");
+    }
+
+    private sealed record Link(Guid Id, string Subject, string Class);
+    private sealed record AttendanceClassChoice(Guid Id, string Label);
+    private sealed record TeacherAttendanceRow(Guid StudentId, string Name, AttendanceState State, AttendanceReason Reason, string? Note);
+    private sealed record Lesson(DayOfWeek Day, int Period, string Subject, string Class);
+    private sealed record TaskRow(string Title, DateOnly DueOn, string Subject);
+    private sealed record ExamRow(Guid Id, string Title, DateOnly HeldOn, decimal MaxMark, string Subject, string Class);
+    private sealed record MarkExam(Guid Id, string Title, decimal MaxMark, string Subject, string Class, Guid ClassRoomId);
+    private sealed record MarkStudent(Guid StudentId, string Name, decimal? Mark, string? Note);
+
+    private sealed class TaskInput
+    {
+        public Guid ClassSubjectId { get; set; }
+        public int Kind { get; set; }
+        public DateOnly DueOn { get; set; } = Ui.Today.AddDays(1);
+        public string? Title { get; set; }
+        public string? Details { get; set; }
+    }
+
+    private sealed class EvaluationForm
+    {
+        public Guid ClassSubjectId { get; set; }
+        public List<EvaluationInput> Students { get; set; } = [];
+    }
+
+    private sealed class EvaluationInput
+    {
+        public Guid StudentId { get; set; }
+        public int? Rating { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    private sealed class ExamInput
+    {
+        public Guid ClassSubjectId { get; set; }
+        public string? Title { get; set; }
+        public DateOnly HeldOn { get; set; } = Ui.Today;
+        public decimal? MaxMark { get; set; } = 100;
+    }
+
+    private sealed class MarksForm
+    {
+        public Guid ExamId { get; set; }
+        public List<MarkInput> Students { get; set; } = [];
+    }
+
+    private sealed class TeacherAttendanceForm
+    {
+        public Guid ClassRoomId { get; set; }
+        public DateOnly Day { get; set; }
+        public List<TeacherAttendanceInput> Rows { get; set; } = [];
+    }
+
+    private sealed class TeacherAttendanceInput
+    {
+        public Guid StudentId { get; set; }
+        public AttendanceState State { get; set; }
+        public AttendanceReason Reason { get; set; }
+        public string? Note { get; set; }
+    }
+
+    private sealed class MarkInput
+    {
+        public Guid StudentId { get; set; }
+        public decimal? Mark { get; set; }
+        public string? Note { get; set; }
+    }
+
+    private sealed record EvaluationStudent(Guid StudentId, string Name, int? Rating, string Comment);
+}

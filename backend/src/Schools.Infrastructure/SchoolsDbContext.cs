@@ -33,6 +33,7 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
     public DbSet<Enrollment> Enrollments => Set<Enrollment>();
     public DbSet<Guardian> Guardians => Set<Guardian>();
     public DbSet<StudentGuardian> StudentGuardians => Set<StudentGuardian>();
+    public DbSet<StudentSibling> StudentSiblings => Set<StudentSibling>();
     public DbSet<Assignment> Assignments => Set<Assignment>();
     public DbSet<AssignmentResult> AssignmentResults => Set<AssignmentResult>();
     public DbSet<Exam> Exams => Set<Exam>();
@@ -49,6 +50,9 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
     public DbSet<RadioTopic> RadioTopics => Set<RadioTopic>();
     public DbSet<StaffMeeting> StaffMeetings => Set<StaffMeeting>();
     public DbSet<Notification> Notifications => Set<Notification>();
+    public DbSet<StudentInstallment> StudentInstallments => Set<StudentInstallment>();
+    public DbSet<StudentPayment> StudentPayments => Set<StudentPayment>();
+    public DbSet<BusZone> BusZones => Set<BusZone>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -85,6 +89,9 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
         b.Entity<AppUser>().HasOne(u => u.School).WithMany().HasForeignKey(u => u.SchoolId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<Enrollment>().HasIndex(e => new { e.StudentId, e.ClassRoomId }).IsUnique();
         b.Entity<StudentGuardian>().HasIndex(e => new { e.StudentId, e.GuardianId }).IsUnique();
+        b.Entity<StudentSibling>().HasIndex(e => new { e.StudentId, e.SiblingId }).IsUnique();
+        b.Entity<StudentSibling>().HasOne(e => e.Student).WithMany(s => s.Siblings).HasForeignKey(e => e.StudentId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<StudentSibling>().HasOne(e => e.Sibling).WithMany().HasForeignKey(e => e.SiblingId).OnDelete(DeleteBehavior.Restrict);
         b.Entity<ClassSubject>().HasIndex(e => new { e.ClassRoomId, e.SubjectId }).IsUnique();
         b.Entity<ExamMark>().HasIndex(e => new { e.ExamId, e.StudentId }).IsUnique();
         b.Entity<AssignmentResult>().HasIndex(e => new { e.AssignmentId, e.StudentId }).IsUnique();
@@ -94,6 +101,10 @@ public class SchoolsDbContext(DbContextOptions<SchoolsDbContext> options, ICurre
         // A person is told once about a thing; a meeting's reminder is another kind.
         b.Entity<Notification>().HasIndex(e => new { e.UserId, e.Kind, e.SourceId }).IsUnique();
         b.Entity<Notification>().HasOne<AppUser>().WithMany().HasForeignKey(e => e.UserId).OnDelete(DeleteBehavior.Cascade);
+        b.Entity<StudentInstallment>().HasIndex(e => new { e.StudentId, e.DueOn });
+        b.Entity<StudentPayment>().HasIndex(e => new { e.StudentId, e.PaidOn });
+        b.Entity<StudentPayment>().HasOne(e => e.Installment).WithMany(i => i.Payments).HasForeignKey(e => e.InstallmentId).OnDelete(DeleteBehavior.Restrict);
+        b.Entity<Student>().HasOne(s => s.BusZone).WithMany().HasForeignKey(s => s.BusZoneId).OnDelete(DeleteBehavior.Restrict);
         // A class has one lesson in a period.
         b.Entity<TimetableSlot>().HasIndex(e => new { e.ClassRoomId, e.Day, e.Period }).IsUnique();
     }

@@ -8,8 +8,8 @@
 
 <form class="card login" method="post" @formname="login" @onsubmit="SignInAsync">
     <AntiforgeryToken />
-    <img class="mark" src="logo.svg" alt="" width="64" height="64" />
-    <h1>@(Configuration["Brand:Name"] ?? "غِراس")</h1>
+    <img class="mark" src="logo.png" alt="مدرستي" width="150" height="150" />
+    <h1>@(Configuration["Brand:Name"] ?? "مدرستي")</h1>
     <p class="muted">سجّل الدخول إلى لوحة إدارة المدرسة</p>
     @if (failed)
     {

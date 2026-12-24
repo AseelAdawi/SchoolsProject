@@ -11,7 +11,7 @@ namespace Schools.Web;
 /// Run on a developer's machine with <c>--seed-demo</c>.</summary>
 public static class DemoSeed
 {
-    public const string SchoolName = "مدرسة الغراس الأساسية";
+    public const string SchoolName = "غراس";
     public const string Password = "ghiras2026";
 
     private static readonly string[] Girls = ["ليان", "جنى", "سلمى", "تالا", "ميرا", "لين", "رهف", "سارة", "مريم", "نور", "هبة", "دانة", "ريما", "جود", "ملك", "شهد", "رغد", "لمى", "حلا", "آية", "زينة", "تسنيم", "بيسان", "ياسمين", "رزان"];

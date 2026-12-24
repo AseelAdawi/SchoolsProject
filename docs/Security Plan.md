@@ -1,4 +1,4 @@
-# Ghiras Security Plan
+# مدرستي Security Plan
 
 Status: baseline and production hardening plan
 Version: 0.1

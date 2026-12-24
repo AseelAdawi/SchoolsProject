@@ -1,0 +1,66 @@
+@page "/students/export"
+@attribute [Authorize(Roles = Roles.SchoolAdmin)]
+@inject SchoolsDbContext Db
+
+<PageTitle>تصدير الطلاب</PageTitle>
+
+<header class="titled">
+    <div>
+        <h1>تصدير الطلاب إلى Excel</h1>
+        <p class="muted">نزّل بيانات المدرسة كاملة أو صف كامل أو شعبة محددة، بنفس أعمدة نموذج الاستيراد.</p>
+    </div>
+    <a class="button-link" href="students">العودة إلى الطلاب</a>
+</header>
+
+<section class="card form">
+    <h2>خيارات التصدير</h2>
+    <form method="get" action="/students/export.xlsx" data-school-count="@schoolCount" onsubmit="showExportFeedback(this)">
+        <div class="grid two">
+            <label>النطاق
+                <select name="scope" required>
+                    <option value="school" data-count="@schoolCount">المدرسة كاملة</option>
+                    <option value="grade">صف كامل</option>
+                    <option value="class">صف وشعبة محددة</option>
+                </select>
+            </label>
+            <label>الصف
+                <select name="gradeId">
+                    <option value="">اختر الصف عند الحاجة</option>
+                    @foreach (var grade in grades) { <option value="@grade.Id" data-count="@grade.Count">@grade.Name</option> }
+                </select>
+            </label>
+            <label>الصف والشعبة
+                <select name="classRoomId">
+                    <option value="">اختر الشعبة عند الحاجة</option>
+                    @foreach (var room in rooms) { <option value="@room.Id" data-count="@room.Count">@room.Grade - @room.Name</option> }
+                </select>
+            </label>
+        </div>
+        <button type="submit" class="primary">تنزيل ملف Excel</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>الأعمدة المصدّرة</h2>
+    <p class="muted">اسم الطالب، الرقم الوطني، رقم الطالب، الصف، الشعبة، الجنس، تاريخ الميلاد، هاتف الطالب، ولي الأمر، صلة القرابة، العنوان، وبيانات الباص. يمكن تعديل الملف ثم استخدامه للاستيراد وفق النطاق المطلوب.</p>
+</section>
+
+@code {
+    private List<GradeOption> grades = [];
+    private List<Room> rooms = [];
+    private int schoolCount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var activeStudents = Db.Students.Where(s => s.IsActive && s.Enrollments.Any(e => e.ClassRoom!.AcademicYear!.IsCurrent));
+        schoolCount = await activeStudents.CountAsync();
+        grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name)
+            .Select(g => new GradeOption(g.Id, g.Name, activeStudents.Count(s => s.Enrollments.Any(e => e.ClassRoom!.AcademicYear!.IsCurrent && e.ClassRoom.GradeLevelId == g.Id))))
+            .ToListAsync();
+        rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent).OrderBy(c => c.GradeLevel!.Order).ThenBy(c => c.Name)
+            .Select(c => new Room(c.Id, c.GradeLevel!.Name, c.Name, activeStudents.Count(s => s.Enrollments.Any(e => e.ClassRoom!.AcademicYear!.IsCurrent && e.ClassRoomId == c.Id)))).ToListAsync();
+    }
+
+    private sealed record GradeOption(Guid Id, string Name, int Count);
+    private sealed record Room(Guid Id, string Grade, string Name, int Count);
+}

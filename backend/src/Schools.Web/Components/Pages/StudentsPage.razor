@@ -5,13 +5,50 @@
 @inject NavigationManager Navigation
 
 <PageTitle>الطلاب</PageTitle>
-<header class="titled">
-    <h1>الطلاب</h1>
+<header class="titled students-header">
+    <div class="students-title-actions">
+        <h1>الطلاب</h1>
+        @if (rooms.Count > 0)
+        {
+            <button type="button" class="primary" onclick="openStudent(null)">إضافة طالب</button>
+        }
+    </div>
     @if (rooms.Count > 0)
     {
-        <button type="button" class="primary" onclick="openStudent(null)">إضافة طالب</button>
+        <div class="excel-actions">
+            <a class="button-link" href="students/import">استيراد Excel</a>
+            <a class="button-link" href="students/export">تصدير Excel</a>
+        </div>
     }
 </header>
+
+@if (rooms.Count > 0)
+{
+    <div class="students-query-row">
+        <form class="student-search" method="get" role="search">
+            <input class="toolbar-search" name="q" value="@Search" placeholder="اسم الطالب أو رقمه أو هاتفه" autofocus />
+            <button type="submit" class="search-button" title="بحث" aria-label="بحث">⌕</button>
+        </form>
+        <form class="student-filters" method="get" aria-label="فلاتر الطلاب">
+            <span class="filters-label">تصنيف القائمة</span>
+            <select class="toolbar-filter" name="grade" aria-label="تصفية حسب الصف" onchange="this.form.submit()">
+                <option value="">كل الصفوف</option>
+                @foreach (var grade in grades)
+                {
+                    <option value="@grade.Id" selected="@(GradeFilter == grade.Id)">@grade.Name</option>
+                }
+            </select>
+            <select class="toolbar-filter" name="zone" aria-label="تصفية حسب منطقة الباص" onchange="this.form.submit()">
+                <option value="">كل المناطق</option>
+                <option value="@Guid.Empty" selected="@(ZoneFilter == Guid.Empty)">بدون باص</option>
+                @foreach (var zone in busZones)
+                {
+                    <option value="@zone.Id" selected="@(ZoneFilter == zone.Id)">@zone.Name</option>
+                }
+            </select>
+        </form>
+    </div>
+}
 
 @if (rooms.Count == 0)
 {
@@ -19,13 +56,21 @@
 }
 else
 {
-    <p class="muted">@students.Count طالباً في @rooms.Count شعب. اضغط على الصف ثم على الشعبة لترى طلابها.</p>
+    @if (SearchActive)
+    {
+        <p class="card search-summary">نتائج البحث عن <strong>«@Search»</strong>: @students.Count طالباً</p>
+    }
+    <p class="muted">@students.Count طالباً مطابقاً في @rooms.Count شعب. اضغط على الصف ثم على الشعبة لترى طلابها.</p>
+    @if (students.Count == 0)
+    {
+        <p class="card muted">لا توجد نتائج مطابقة للبحث أو الفلاتر المحددة.</p>
+    }
     @foreach (var grade in grades)
     {
-        var sections = rooms.Where(r => r.GradeId == grade.Id).ToList();
+        var sections = rooms.Where(r => r.GradeId == grade.Id && students.Any(s => s.RoomId == r.Id)).ToList();
         if (sections.Count == 0) continue;
         var inGrade = students.Count(s => sections.Any(r => r.Id == s.RoomId));
-        <details class="grade" open="@(sections.Any(r => r.Id == Open))">
+        <details class="grade" open="@(SearchActive || sections.Any(r => r.Id == Open))">
             <summary>
                 <span class="name">@grade.Name</span>
                 <span class="badge">@sections.Count @(sections.Count == 1 ? "شعبة" : "شعب")</span>
@@ -34,7 +79,7 @@ else
             @foreach (var room in sections)
             {
                 var inRoom = students.Where(s => s.RoomId == room.Id).ToList();
-                <details class="section" open="@(room.Id == Open)">
+                <details class="section" open="@(SearchActive || room.Id == Open)">
                     <summary>
                         <span class="name">شعبة @room.Name</span>
                         <span class="count">@inRoom.Count طالب</span>
@@ -58,6 +103,7 @@ else
             <StudentRows Students="students.Where(s => s.RoomId is null).ToList()" />
         </details>
     }
+
 }
 
 <dialog id="student" class="modal wide" open="@open">
@@ -72,6 +118,9 @@ else
         <label>الاسم الكامل <input name="Input.FullName" value="@Input.FullName" required maxlength="120" autofocus /></label>
         <div class="grid two">
             <label>رقم الطالب <input name="Input.StudentNumber" value="@Input.StudentNumber" maxlength="30" dir="ltr" /></label>
+            <label>الرقم الوطني <input name="Input.NationalId" value="@Input.NationalId" maxlength="30" dir="ltr" /></label>
+            <label>هاتف الطالب (اختياري) <input name="Input.Phone" value="@Input.Phone" maxlength="30" dir="ltr" /></label>
+            <label>العنوان (اختياري) <input name="Input.Address" value="@Input.Address" maxlength="200" /></label>
             <label>تاريخ الميلاد <input name="Input.BornOn" value="@Input.BornOn.Field()" type="date" /></label>
             <label>الجنس
                 <select name="Input.Gender">
@@ -80,8 +129,8 @@ else
                     <option value="2" selected="@(Input.Gender == 2)">أنثى</option>
                 </select>
             </label>
-            <label>الشعبة
-                <select name="Input.ClassRoomId" required>
+            <label>الصف والشعبة
+                <select name="Input.ClassRoomId" required onchange="setStudentGradeFee(this)">
                     @foreach (var grade in grades)
                     {
                         var sections = rooms.Where(r => r.GradeId == grade.Id).ToList();
@@ -89,16 +138,62 @@ else
                         <optgroup label="@grade.Name">
                             @foreach (var room in sections)
                             {
-                                <option value="@room.Id" selected="@(room.Id == Input.ClassRoomId)">@grade.Name - @room.Name</option>
+                                <option value="@room.Id" data-fee="@grade.TuitionFee.Field()" data-sibling-discount="@school?.SiblingDiscountPercent" selected="@(room.Id == Input.ClassRoomId)">@grade.Name - @room.Name — القسط: @(grade.TuitionFee is { } fee ? fee.Money() : "غير محدد")</option>
                             }
                         </optgroup>
                     }
                 </select>
             </label>
         </div>
+        @{ var selectedGrade = grades.FirstOrDefault(g => rooms.FirstOrDefault(r => r.Id == Input.ClassRoomId)?.GradeId == g.Id); }
+        <div class="card inset">
+            <strong>القسط والباص</strong>
+            <p class="muted">يُعبّأ القسط تلقائيًا من الصف المختار، ويمكن تعديله لهذا الطالب فقط.</p>
+            <div class="grid two student-fees-grid">
+                <label>قسط الصف لهذا الطالب
+                    <input name="Input.TuitionFeeOverride" value="@DisplayedTuitionFee.Field()" type="number" min="0" step="0.01" dir="ltr" placeholder="يُعبّأ بعد اختيار الصف" />
+                </label>
+            </div>
+            <div class="grid two student-fees-grid">
+                <label class="check"><input name="Input.HasSibling" type="checkbox" value="true" checked="@(Input.HasSibling ? "checked" : null)" onchange="setStudentGradeFee(this.form.elements['Input.ClassRoomId']); toggleSiblingFields(this)" /> لديه أخ أو أخت مسجّل في المدرسة</label>
+            </div>
+            <div id="sibling-fields" class="sibling-picker" hidden="@(Input.HasSibling ? null : "hidden")">
+                <label>الأخ أو الإخوة
+                    <select name="Input.SiblingStudentIds" multiple size="4">
+                        @foreach (var sibling in siblingChoices)
+                        {
+                            <option value="@sibling.Id" disabled="@(Input.StudentId == sibling.Id)" selected="@(Input.SiblingStudentIds.Contains(sibling.Id))">@sibling.Name@(string.IsNullOrWhiteSpace(sibling.Number) ? "" : $" — {sibling.Number}")</option>
+                        }
+                    </select>
+                </label>
+                <small class="muted">يمكن اختيار أكثر من طالب بالضغط على Ctrl أثناء الاختيار.</small>
+            </div>
+            @if (Input.StudentId is { } studentId)
+            {
+                <a href="finance?student=@studentId">إدارة الأقساط والدفعات لهذا الطالب</a>
+            }
+            <p class="muted">القسط يُحسب تلقائيًا من الصف المختار أعلاه. للاشتراك في الباص فعّل الخيار وأدخل أجرته فقط.</p>
+            <div class="grid two student-fees-grid">
+                <label class="check"><input name="Input.BusSubscribed" type="checkbox" value="true" checked="@(Input.BusSubscribed ? "checked" : null)" onchange="toggleBusFields(this)" /> الاشتراك في الباص</label>
+            </div>
+            <div id="bus-fields" class="grid two student-fees-grid" hidden="@(Input.BusSubscribed ? null : "hidden")">
+                <label>منطقة الباص
+                    <select name="Input.BusZoneId" onchange="setBusFareFromZone(this)">
+                        <option value="">اختاري المنطقة</option>
+                        @foreach (var zone in busZones)
+                        {
+                            <option value="@zone.Id" data-fare="@((decimal?)zone.Fare).Field()" selected="@(zone.Id == Input.BusZoneId)">@zone.Name — @zone.Fare.Money()</option>
+                        }
+                    </select>
+                </label>
+                <label>أجرة الباص للطالب
+                    <input name="Input.BusFee" value="@Input.BusFee.Field()" type="number" min="0" step="0.01" dir="ltr" placeholder="تُعبّأ من المنطقة ويمكن تعديلها" />
+                </label>
+            </div>
+        </div>
         <details class="optional" open="@HasGuardian">
             <summary>إضافة وليّ أمر (اختياري)</summary>
-            <p class="muted">يدخل به وليّ الأمر إلى تطبيق غِراس ليتابع ابنه. إن كان له ابن آخر مسجّل فاكتب بريده نفسه واترك كلمة المرور فارغة.</p>
+            <p class="muted">يدخل به وليّ الأمر إلى تطبيق مدرستي ليتابع ابنه. إن كان له ابن آخر مسجّل فاكتب بريده نفسه واترك كلمة المرور فارغة.</p>
             <div class="grid two">
                 <label>اسم وليّ الأمر <input name="Input.GuardianName" value="@Input.GuardianName" maxlength="120" /></label>
                 <label>صلة القرابة <input name="Input.Relation" value="@Input.Relation" maxlength="30" placeholder="الأم" /></label>
@@ -115,6 +210,7 @@ else
 </dialog>
 
 @code {
+    [CascadingParameter] private Task<AuthenticationState> Auth { get; set; } = default!;
     /// <summary>The section to show opened, after a student in it was saved.</summary>
     [SupplyParameterFromQuery(Name = "open")] private Guid? Open { get; set; }
     [SupplyParameterFromForm(Name = "Input", FormName = "save-student")] private StudentForm? PostedInput { get; set; }
@@ -122,21 +218,56 @@ else
 
     private List<GradeLevel> grades = [];
     private List<Room> rooms = [];
+    private List<BusZone> busZones = [];
+    private List<SiblingChoice> siblingChoices = [];
+    private School? school;
     private List<StudentRows.Row> students = [];
     private string? error;
     /// <summary>The window stays open when what was entered in it is refused.</summary>
     private bool open;
 
     private bool HasGuardian => !string.IsNullOrWhiteSpace(Input.GuardianName) || !string.IsNullOrWhiteSpace(Input.GuardianEmail);
+    private decimal? DisplayedTuitionFee => Input.TuitionFeeOverride ?? ApplySiblingDiscount(SelectedGradeTuition, Input.HasSibling);
+    private decimal? SelectedGradeTuition => grades.FirstOrDefault(g => rooms.FirstOrDefault(r => r.Id == Input.ClassRoomId)?.GradeId == g.Id)?.TuitionFee;
+    [SupplyParameterFromQuery(Name = "q")] private string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "grade")] private Guid? GradeFilter { get; set; }
+    [SupplyParameterFromQuery(Name = "zone")] private Guid? ZoneFilter { get; set; }
+    private bool SearchActive => !string.IsNullOrWhiteSpace(Search);
 
     protected override async Task OnInitializedAsync()
     {
+        var user = (await Auth).User;
+        var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+        school = await Db.Schools.SingleAsync(s => s.Id == schoolId);
+        busZones = await Db.BusZones.Where(z => z.IsActive).OrderBy(z => z.Name).ToListAsync();
         grades = await Db.GradeLevels.OrderBy(g => g.Order).ThenBy(g => g.Name).ToListAsync();
         rooms = await Db.ClassRooms.Where(c => c.AcademicYear!.IsCurrent).OrderBy(c => c.Name)
             .Select(c => new Room(c.Id, c.GradeLevelId, c.Name)).ToListAsync();
-        students = await Db.Students.Where(s => s.IsActive).OrderBy(s => s.FullName)
-            .Select(s => new StudentRows.Row(s.Id, s.FullName, s.StudentNumber, s.BornOn, (int?)s.Gender,
+        siblingChoices = await Db.Students.Where(s => s.IsActive).OrderBy(s => s.FullName)
+            .Select(s => new SiblingChoice(s.Id, s.FullName, s.StudentNumber)).ToListAsync();
+        var studentQuery = Db.Students.Where(s => s.IsActive);
+        if (!string.IsNullOrWhiteSpace(Search))
+        {
+            var search = Search.Trim();
+            studentQuery = studentQuery.Where(s => s.FullName.Contains(search)
+                || (s.StudentNumber != null && s.StudentNumber.Contains(search))
+                || (s.NationalId != null && s.NationalId.Contains(search))
+                || (s.Phone != null && s.Phone.Contains(search))
+                || s.Guardians.Any(link => link.Guardian!.Phone != null && link.Guardian.Phone.Contains(search)));
+        }
+        if (GradeFilter is { } gradeId)
+            studentQuery = studentQuery.Where(s => s.Enrollments.Any(e => e.ClassRoom!.AcademicYear!.IsCurrent && e.ClassRoom.GradeLevelId == gradeId));
+        if (ZoneFilter is { } zoneId)
+            studentQuery = zoneId == Guid.Empty
+                ? studentQuery.Where(s => !s.BusSubscribed)
+                : studentQuery.Where(s => s.BusSubscribed && s.BusZoneId == zoneId);
+
+        var siblingDiscount = school.SiblingDiscountPercent;
+        students = await studentQuery.OrderBy(s => s.FullName)
+            .Select(s => new StudentRows.Row(s.Id, s.FullName, s.StudentNumber, s.NationalId, s.Phone, s.Address, s.BornOn, (int?)s.Gender,
                 s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent).Select(e => (Guid?)e.ClassRoomId).FirstOrDefault(),
+                s.TuitionFeeOverride ?? (s.HasSibling ? s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent).Select(e => e.ClassRoom!.GradeLevel!.TuitionFee * (1 - siblingDiscount / 100m)).FirstOrDefault() : s.Enrollments.Where(e => e.ClassRoom!.AcademicYear!.IsCurrent).Select(e => e.ClassRoom!.GradeLevel!.TuitionFee).FirstOrDefault()),
+                s.HasSibling, s.Siblings.Select(link => link.SiblingId).ToList(), s.BusSubscribed, s.BusFee, s.BusZoneId, s.BusZone!.Name,
                 s.Guardians.Select(link => link.Guardian!.FullName + (link.Relation == null ? "" : " (" + link.Relation + ")")).ToList()))
             .ToListAsync();
     }
@@ -150,6 +281,34 @@ else
         {
             error = "اكتب اسم الطالب واختر الشعبة.";
             return;
+        }
+        if (Input.BusSubscribed && (Input.BusZoneId is null || Input.BusFee is null or < 0))
+        {
+            error = "اختاري منطقة الباص وأدخل أجرتها إذا كان الطالب مشتركًا، أو ألغِ الاشتراك.";
+            return;
+        }
+        if (Input.TuitionFeeOverride is < 0)
+        {
+            error = "القسط لا يمكن أن يكون سالبًا.";
+            return;
+        }
+        var siblingIds = Input.HasSibling
+            ? Input.SiblingStudentIds.Distinct().Where(id => id != Input.StudentId).ToList()
+            : [];
+        if (Input.HasSibling && siblingIds.Count == 0)
+        {
+            error = "حدّد الأخ أو الإخوة لهذا الطالب.";
+            return;
+        }
+        if (siblingIds.Count > 0)
+        {
+            var validSiblingIds = await Db.Students.Where(s => s.IsActive && siblingIds.Contains(s.Id))
+                .Select(s => s.Id).ToListAsync();
+            if (validSiblingIds.Count != siblingIds.Count)
+            {
+                error = "يوجد أخ أو أخت غير صالح للاختيار.";
+                return;
+            }
         }
         var guardianEmail = string.IsNullOrWhiteSpace(Input.GuardianEmail) ? null : Input.GuardianEmail.Trim();
         if (HasGuardian && (string.IsNullOrWhiteSpace(Input.GuardianName) || guardianEmail is null))
@@ -179,8 +338,27 @@ else
         }
         student.FullName = Input.FullName.Trim();
         student.StudentNumber = string.IsNullOrWhiteSpace(Input.StudentNumber) ? null : Input.StudentNumber.Trim();
+        student.NationalId = string.IsNullOrWhiteSpace(Input.NationalId) ? null : Input.NationalId.Trim();
+        student.Phone = string.IsNullOrWhiteSpace(Input.Phone) ? null : Input.Phone.Trim();
+        student.Address = string.IsNullOrWhiteSpace(Input.Address) ? null : Input.Address.Trim();
         student.BornOn = Input.BornOn;
         student.Gender = (Gender?)Input.Gender;
+        student.HasSibling = Input.HasSibling;
+        student.BusSubscribed = Input.BusSubscribed;
+        student.BusFee = Input.BusSubscribed ? Input.BusFee : null;
+        student.BusZoneId = Input.BusSubscribed ? Input.BusZoneId : null;
+        student.TuitionFeeOverride = Input.TuitionFeeOverride;
+        await Db.SaveChangesAsync();
+
+        var oldSiblingLinks = await Db.StudentSiblings
+            .Where(link => link.StudentId == student.Id || link.SiblingId == student.Id)
+            .ToListAsync();
+        Db.StudentSiblings.RemoveRange(oldSiblingLinks);
+        foreach (var siblingId in siblingIds)
+        {
+            Db.StudentSiblings.Add(new StudentSibling { StudentId = student.Id, SiblingId = siblingId });
+            Db.StudentSiblings.Add(new StudentSibling { StudentId = siblingId, SiblingId = student.Id });
+        }
         await Db.SaveChangesAsync();
 
         if (guardianEmail is not null && !await AddGuardianAsync(student, guardianEmail))
@@ -225,6 +403,7 @@ else
     }
 
     private sealed record Room(Guid Id, Guid GradeId, string Name);
+    private sealed record SiblingChoice(Guid Id, string Name, string? Number);
 
     private sealed class StudentForm
     {
@@ -232,13 +411,29 @@ else
         public Guid? StudentId { get; set; }
         public string? FullName { get; set; }
         public string? StudentNumber { get; set; }
+        public string? NationalId { get; set; }
+        public string? Phone { get; set; }
+        public string? Address { get; set; }
         public DateOnly? BornOn { get; set; }
         public int? Gender { get; set; }
         public Guid ClassRoomId { get; set; }
+        public bool BusSubscribed { get; set; }
+        public decimal? BusFee { get; set; }
+        public Guid? BusZoneId { get; set; }
+        public decimal? TuitionFeeOverride { get; set; }
+        public bool HasSibling { get; set; }
+        public List<Guid> SiblingStudentIds { get; set; } = [];
         public string? GuardianName { get; set; }
         public string? Relation { get; set; }
         public string? GuardianPhone { get; set; }
         public string? GuardianEmail { get; set; }
         public string? GuardianPassword { get; set; }
+    }
+
+    private decimal? ApplySiblingDiscount(decimal? amount, bool hasSibling)
+    {
+        var discount = school?.SiblingDiscountPercent ?? 0;
+        if (amount is null || !hasSibling || discount <= 0) return amount;
+        return amount.Value * (1 - discount / 100m);
     }
 }

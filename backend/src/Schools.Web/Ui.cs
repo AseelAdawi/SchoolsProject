@@ -15,6 +15,24 @@ public static class Ui
     public static readonly DayOfWeek[] SchoolDays =
         [DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday];
 
+    public static readonly DayOfWeek[] AllDays =
+        [DayOfWeek.Saturday, DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday];
+
+    public static DayOfWeek[] WorkingDays(string? value)
+    {
+        var days = (value ?? "0,1,2,3,4")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => int.TryParse(part, out var day) && day is >= 0 and <= 6 ? (DayOfWeek?)day : null)
+            .Where(day => day is not null)
+            .Select(day => day!.Value)
+            .Distinct()
+            .ToArray();
+        return days.Length == 0 ? [DayOfWeek.Sunday, DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday] : days;
+    }
+
+    public static string SerializeWorkingDays(IEnumerable<int> days) =>
+        string.Join(',', days.Distinct().Where(day => day is >= 0 and <= 6).Order());
+
     public static string Name(this DayOfWeek day) => day switch
     {
         DayOfWeek.Saturday => "السبت",

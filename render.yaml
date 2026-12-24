@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: schools-project-trial
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    preDeployCommand: dotnet Schools.Web.dll --migrate
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_URLS
+        value: http://0.0.0.0:10000
+      - key: ConnectionStrings__Default
+        sync: false
+      - key: Jwt__Key
+        sync: false
+      - key: Owner__Email
+        sync: false
+      - key: Owner__Password
+        sync: false
+      - key: Owner__Name
+        sync: false

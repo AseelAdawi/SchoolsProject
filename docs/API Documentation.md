@@ -1,4 +1,4 @@
-# Ghiras API Documentation
+# مدرستي API Documentation
 
 Status: current endpoint reference, not yet generated from OpenAPI
 Version: 0.1

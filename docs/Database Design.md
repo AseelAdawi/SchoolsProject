@@ -1,4 +1,4 @@
-# Ghiras Database Design
+# مدرستي Database Design
 
 Status: baseline for the current EF Core model
 Version: 0.1

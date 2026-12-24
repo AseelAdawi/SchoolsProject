@@ -36,7 +36,7 @@ public static partial class Api
     };
 
     /// <summary>A teacher's lessons of the week, each with its class, subject and the subject's colour.</summary>
-    private static async Task<IEnumerable<object>> LessonsOfAsync(SchoolsDbContext db, Guid teacherId) =>
+    private static async Task<IEnumerable<object>> LessonsOfAsync(SchoolsDbContext db, Guid teacherId, DayOfWeek[]? workingDays = null, int? periodsPerDay = null) =>
         (await db.TimetableSlots.Where(s => s.ClassSubject!.TeacherId == teacherId && s.ClassRoom!.AcademicYear!.IsCurrent)
             .OrderBy(s => s.Period)
             .Select(s => new
@@ -44,6 +44,7 @@ public static partial class Api
                 s.Day, s.Period, Class = s.ClassRoom!.GradeLevel!.Name + " - " + s.ClassRoom.Name,
                 Subject = s.ClassSubject!.Subject!.Name, s.ClassSubject.SubjectId, s.ClassSubject.Subject.ColorIndex,
             }).ToListAsync())
+        .Where(l => (workingDays is null || workingDays.Contains(l.Day)) && (periodsPerDay is null || l.Period <= periodsPerDay))
         .Select(l => (object)new { day = (int)l.Day, period = l.Period, @class = l.Class, subject = l.Subject, color = Ui.SubjectColor(l.SubjectId, l.ColorIndex) });
 
     private static Task<Guid?> TeacherIdAsync(ClaimsPrincipal user, SchoolsDbContext db)
@@ -77,7 +78,10 @@ public static partial class Api
         teacher.MapGet("/timetable", async (ClaimsPrincipal user, SchoolsDbContext db) =>
         {
             if (await TeacherIdAsync(user, db) is not { } me) return Forbidden;
-            return Results.Ok(await LessonsOfAsync(db, me));
+            var schoolId = Guid.Parse(user.FindFirstValue(AppClaims.School)!);
+            var settings = await db.Schools.Where(s => s.Id == schoolId)
+                .Select(s => new { s.WorkingDays, s.PeriodsPerDay }).SingleAsync();
+            return Results.Ok(await LessonsOfAsync(db, me, Ui.WorkingDays(settings.WorkingDays), settings.PeriodsPerDay));
         });
 
         // What the teacher teaches, and to whom: the choices for a task, an exam or an evaluation.

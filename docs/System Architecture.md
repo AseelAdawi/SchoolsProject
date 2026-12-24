@@ -1,4 +1,4 @@
-# Ghiras System Architecture
+# مدرستي System Architecture
 
 Status: baseline for the current implementation
 Version: 0.1
