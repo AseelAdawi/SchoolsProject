@@ -14,4 +14,6 @@ WORKDIR /app
 ENV ASPNETCORE_URLS=http://+:10000
 EXPOSE 10000
 COPY --from=build /app/publish .
-ENTRYPOINT ["dotnet", "Schools.Web.dll"]
+# Render Free does not support Blueprint preDeployCommand. Run idempotent EF
+# migrations before starting the web process instead.
+ENTRYPOINT ["sh", "-c", "dotnet Schools.Web.dll --migrate && exec dotnet Schools.Web.dll"]

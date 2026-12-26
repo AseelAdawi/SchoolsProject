@@ -17,3 +17,7 @@ build/
 appsettings.Production.json
 .local-postgres/
 outputs/
+.env
+.env.*
+!.env.example
+.neon
