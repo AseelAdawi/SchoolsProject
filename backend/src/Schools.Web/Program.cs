@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using Npgsql;
 using Schools.Domain;
 using Schools.Infrastructure;
 using Schools.Web;
@@ -10,8 +11,9 @@ using Schools.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connection = builder.Configuration.GetConnectionString("Default")
-    ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
+var connection = NormalizePostgresConnectionString(builder.Configuration.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.")
+);
 var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrEmpty(jwtKey) || jwtKey.Length < 32)
     throw new InvalidOperationException("Jwt:Key must be configured with at least 32 characters.");
@@ -100,5 +102,32 @@ if (args.Contains("--seed-demo"))
 }
 
 app.Run();
+
+static string NormalizePostgresConnectionString(string raw)
+{
+    if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) ||
+        (uri.Scheme != "postgresql" && uri.Scheme != "postgres"))
+        return raw;
+
+    var separator = uri.UserInfo.IndexOf(':');
+    if (separator <= 0)
+        throw new InvalidOperationException("The PostgreSQL URL must include a username and password.");
+
+    var username = Uri.UnescapeDataString(uri.UserInfo[..separator]);
+    var password = Uri.UnescapeDataString(uri.UserInfo[(separator + 1)..]);
+    var database = Uri.UnescapeDataString(uri.AbsolutePath.Trim('/'));
+
+    var npgsql = new NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.IsDefaultPort ? 5432 : uri.Port,
+        Database = database,
+        Username = username,
+        Password = password,
+        SslMode = SslMode.Require,
+    };
+
+    return npgsql.ConnectionString;
+}
 
 public partial class Program;
