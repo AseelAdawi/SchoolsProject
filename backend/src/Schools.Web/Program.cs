@@ -112,9 +112,24 @@ app.Run();
 
 static string NormalizePostgresConnectionString(string raw)
 {
-    if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) ||
+    var value = raw.Trim();
+    if (value.StartsWith("psql ", StringComparison.OrdinalIgnoreCase))
+        value = value[5..].Trim();
+    if (value.Length >= 2 &&
+        ((value[0] == '\'' && value[^1] == '\'') ||
+         (value[0] == '"' && value[^1] == '"')))
+        value = value[1..^1].Trim();
+    if (value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase))
+        value = "postgresql://" + value["postgres://".Length..];
+
+    if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
         (uri.Scheme != "postgresql" && uri.Scheme != "postgres"))
-        return raw;
+    {
+        if (value.Contains("://", StringComparison.Ordinal))
+            throw new InvalidOperationException(
+                "ConnectionStrings:Default must be a PostgreSQL URL or an Npgsql key-value connection string.");
+        return value;
+    }
 
     var separator = uri.UserInfo.IndexOf(':');
     if (separator <= 0)
