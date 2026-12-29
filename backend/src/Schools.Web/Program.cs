@@ -11,8 +11,15 @@ using Schools.Web.Components;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connection = NormalizePostgresConnectionString(builder.Configuration.GetConnectionString("Default")
-    ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.")
+var defaultConnection = builder.Configuration.GetConnectionString("Default")
+    ?? throw new InvalidOperationException("ConnectionStrings:Default is not configured.");
+// Render runs the migration process separately before the web process. Neon
+// recommends the direct endpoint for migrations and the pooled endpoint for
+// normal application traffic, so allow the two connection strings to differ.
+var connection = NormalizePostgresConnectionString(
+    args.Contains("--migrate")
+        ? builder.Configuration.GetConnectionString("Migration") ?? defaultConnection
+        : defaultConnection
 );
 var jwtKey = builder.Configuration["Jwt:Key"];
 if (string.IsNullOrEmpty(jwtKey) || jwtKey.Length < 32)
