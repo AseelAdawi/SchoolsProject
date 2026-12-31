@@ -2,6 +2,7 @@
 @attribute [Authorize(Roles = Roles.PlatformOwner)]
 @inject SchoolsDbContext Db
 @inject UserManager<AppUser> Users
+@inject NavigationManager Navigation
 
 <PageTitle>لوحة مالك المنصة</PageTitle>
 
@@ -11,10 +12,13 @@
         <h1>لوحة مالك المنصة</h1>
         <p class="muted">متابعة المدارس والحسابات المرتبطة بها من مكان واحد.</p>
     </div>
+    <div class="platform-hero-actions">
     <form class="platform-search" method="get">
         <input name="q" value="@Query" placeholder="ابحث باسم المدرسة أو البريد أو الحساب" />
         <button class="primary" type="submit">بحث</button>
     </form>
+    <button type="button" class="primary platform-add-button" onclick="openForm('new-school', null)">إضافة مدرسة</button>
+    </div>
 </header>
 
 <section class="tiles dashboard-kpis platform-kpis" aria-label="إحصائيات المنصة">
@@ -104,10 +108,31 @@
     }
 </section>
 
+<dialog id="new-school" class="modal" open="@(open == "school")">
+    <form class="form" method="post" @formname="add-school" @onsubmit="AddSchoolAsync">
+        <AntiforgeryToken />
+        <h2>إضافة مدرسة</h2>
+        @if (error is not null && open == "school")
+        {
+            <p class="error" role="alert">@error</p>
+        }
+        <label>اسم المدرسة <input name="Input.Name" value="@SchoolInput.Name" required maxlength="160" autofocus /></label>
+        <label>المدينة <input name="Input.City" value="@SchoolInput.City" maxlength="100" /></label>
+        <label>هاتف المدرسة <input name="Input.Phone" value="@SchoolInput.Phone" maxlength="30" dir="ltr" /></label>
+        <div class="buttons">
+            <button type="submit" class="primary">حفظ المدرسة</button>
+            <a class="cancel" href="platform" onclick="return closeModal(this)">إلغاء</a>
+        </div>
+    </form>
+</dialog>
+
 @code {
     [SupplyParameterFromQuery(Name = "q")] private string? Query { get; set; }
+    [SupplyParameterFromForm(Name = "Input", FormName = "add-school")] private NewSchool? PostedSchool { get; set; }
+    private NewSchool SchoolInput => PostedSchool ??= new();
     private List<SchoolView> schools = [];
     private string? error;
+    private string? open;
 
     private int TotalAccounts => schools.Sum(s => s.Accounts.Count);
     private int ActiveAccounts => schools.Sum(s => s.Accounts.Count(a => a.IsActive));
@@ -182,6 +207,37 @@
         await LoadAsync();
     }
 
+    private async Task AddSchoolAsync()
+    {
+        open = "school";
+        var name = SchoolInput.Name?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "اكتب اسم المدرسة.";
+            return;
+        }
+        if (await Db.Schools.AnyAsync(s => s.Name == name))
+        {
+            error = "هذه المدرسة موجودة مسبقًا.";
+            return;
+        }
+
+        Db.Schools.Add(new School
+        {
+            Name = name,
+            City = string.IsNullOrWhiteSpace(SchoolInput.City) ? null : SchoolInput.City.Trim(),
+            Phone = string.IsNullOrWhiteSpace(SchoolInput.Phone) ? null : SchoolInput.Phone.Trim(),
+        });
+        await Db.SaveChangesAsync();
+        Navigation.NavigateTo("/platform");
+    }
+
     private sealed record SchoolView(Guid Id, string Name, string? City, bool IsActive, int Students, int Teachers, int Guardians, List<AccountView> Accounts);
     private sealed record AccountView(Guid Id, string Name, string Role, string Email, string? Phone, bool IsActive);
+    private sealed class NewSchool
+    {
+        public string? Name { get; set; }
+        public string? City { get; set; }
+        public string? Phone { get; set; }
+    }
 }
